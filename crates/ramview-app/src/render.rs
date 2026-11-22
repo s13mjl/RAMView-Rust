@@ -131,15 +131,6 @@ impl TextOpts {
             ..Default::default()
         }
     }
-
-    pub fn wrapped_left() -> Self {
-        Self {
-            halign: HAlign::Left,
-            vcenter: false,
-            ellipsis: false,
-            wrap: true,
-        }
-    }
 }
 
 fn ensure_gdiplus() {

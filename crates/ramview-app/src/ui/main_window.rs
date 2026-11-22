@@ -645,6 +645,70 @@ fn paint_search_field(
     surface.restore(saved);
 }
 
+fn wrap_text(
+    surface: &Surface,
+    text: &str,
+    font: crate::render::Font,
+    max_width: i32,
+    max_lines: usize,
+) -> Vec<String> {
+    if max_width <= 0 || max_lines == 0 {
+        return Vec::new();
+    }
+
+    let mut lines = Vec::new();
+    let mut remaining = text;
+
+    while !remaining.is_empty() && lines.len() < max_lines {
+        let mut fit = 0usize;
+        let mut last_break = None;
+
+        for (index, character) in remaining.char_indices() {
+            let end = index + character.len_utf8();
+            if surface.text_width(&remaining[..end], font) <= max_width {
+                fit = end;
+                if character == '\\' || character == '/' {
+                    last_break = Some(end);
+                }
+            } else {
+                break;
+            }
+        }
+
+        if fit == 0 {
+            fit = remaining
+                .chars()
+                .next()
+                .map(|character| character.len_utf8())
+                .unwrap_or(0);
+        }
+
+        let mut take = fit;
+        if fit < remaining.len() {
+            if let Some(break_at) = last_break {
+                take = break_at;
+            }
+        }
+
+        let mut line = remaining[..take].to_string();
+        remaining = &remaining[take..];
+
+        if lines.len() + 1 == max_lines && !remaining.is_empty() {
+            while !line.is_empty()
+                && surface.text_width(&format!("{}…", line), font) > max_width
+            {
+                line.pop();
+            }
+            line.push('…');
+            remaining = "";
+        }
+
+        lines.push(line);
+    }
+
+    lines
+}
+
 fn paint_glyph(
     surface: &Surface,
     fonts: &mut FontCache,
@@ -1408,6 +1472,16 @@ fn paint_detail_modal(ctx: &mut PaintCtx, canvas: RECT) {
 
     if let Some(path) = &process.executable_path {
         row_top += s(18.0);
+        let path_font = ctx.fonts.get(11.0, false);
+        let path_left = row_left + s(36.0);
+        let lines = wrap_text(
+            ctx.surface,
+            path,
+            path_font,
+            row_right - path_left,
+            2,
+        );
+
         ctx.surface.text(
             "Path:",
             RECT {
@@ -1420,18 +1494,22 @@ fn paint_detail_modal(ctx: &mut PaintCtx, canvas: RECT) {
             TEXT_MUTED,
             TextOpts::left(false),
         );
-        ctx.surface.text(
-            path,
-            RECT {
-                left: row_left + s(36.0),
-                top: row_top,
-                right: row_right,
-                bottom: (row_top + s(40.0)).min(details.bottom - s(4.0)),
-            },
-            ctx.fonts.get(11.0, false),
-            Rgb::new(0xCB, 0xD5, 0xE1),
-            TextOpts::wrapped_left(),
-        );
+
+        for (index, line) in lines.iter().enumerate() {
+            let top = row_top + s(14.0) * index as i32;
+            ctx.surface.text(
+                line,
+                RECT {
+                    left: path_left,
+                    top,
+                    right: row_right,
+                    bottom: top + s(14.0),
+                },
+                path_font,
+                Rgb::new(0xCB, 0xD5, 0xE1),
+                TextOpts::left(false),
+            );
+        }
     }
 
     // Actions: Open Folder, Copy Info, End Process

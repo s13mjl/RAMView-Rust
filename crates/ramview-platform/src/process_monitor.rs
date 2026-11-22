@@ -1,3 +1,4 @@
+use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 use chrono::TimeZone;
@@ -6,20 +7,26 @@ use ramview_core::process_filter::{
     apply_filter, assign_percentages_and_icons, group_processes, is_system_process,
     sort_by_working_set_desc,
 };
-use sysinfo::{Pid, ProcessesToUpdate, System};
+use sysinfo::{Pid, ProcessRefreshKind, ProcessesToUpdate, System, UpdateKind};
 
 use crate::icon_extractor::IconExtractor;
-use crate::responding::is_process_responding;
+use crate::responding::{main_windows_by_pid, window_responding};
 
 /// Resilient process monitoring service: enumerates processes, aggregates Working Set
 /// memory, filters/groups, and attaches icons for the visible top items.
 pub struct ProcessMonitor {
     icon_extractor: IconExtractor,
+    /// Kept between polls so sysinfo only refreshes working set and fetches each
+    /// executable path once instead of rebuilding the whole snapshot every cycle.
+    system: Mutex<System>,
 }
 
 impl ProcessMonitor {
     pub fn new(icon_extractor: IconExtractor) -> Self {
-        Self { icon_extractor }
+        Self {
+            icon_extractor,
+            system: Mutex::new(System::new()),
+        }
     }
 
     pub fn icon_extractor(&self) -> &IconExtractor {
@@ -32,8 +39,20 @@ impl ProcessMonitor {
         show_system_processes: bool,
         filter_preset: &str,
     ) -> Vec<ProcessMemoryInfo> {
-        let mut system = System::new();
-        system.refresh_processes(ProcessesToUpdate::All, true);
+        let mut system = match self.system.lock() {
+            Ok(system) => system,
+            Err(_) => return Vec::new(),
+        };
+        system.refresh_processes_specifics(
+            ProcessesToUpdate::All,
+            true,
+            ProcessRefreshKind::nothing()
+                .with_memory()
+                .with_exe(UpdateKind::OnlyIfNotSet),
+        );
+
+        // One window scan per cycle instead of one EnumWindows per process.
+        let main_windows = main_windows_by_pid();
 
         // Enumerate in PID order for deterministic results (Process.GetProcesses order).
         let mut pids: Vec<Pid> = system.processes().keys().copied().collect();
@@ -63,7 +82,10 @@ impl ProcessMonitor {
             }
 
             // Each field is probed independently: failures never abort the cycle (§22).
-            let is_responding = is_process_responding(process_id);
+            let is_responding = match main_windows.get(&process_id) {
+                Some(hwnd) => window_responding(*hwnd),
+                None => true,
+            };
 
             let executable_path = process
                 .exe()

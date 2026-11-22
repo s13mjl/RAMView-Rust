@@ -220,7 +220,7 @@ impl RamViewApp {
         }
 
         unsafe {
-            SetTimer(hwnd, TIMER_TICK, 16, None);
+            SetTimer(hwnd, TIMER_TICK, 33, None);
         }
 
         let mut message = MSG::default();
@@ -1376,7 +1376,7 @@ impl RamViewApp {
             }
             WM_TIMER => {
                 if wparam.0 == TIMER_TICK {
-                    if IsWindowVisible(hwnd).as_bool() {
+                    if IsWindowVisible(hwnd).as_bool() && !IsIconic(hwnd).as_bool() {
                         let mut repaint = self.treemap.update(self.now());
                         if !self.tooltip_visible {
                             if let Some(hit) = &self.hover {
@@ -1535,7 +1535,7 @@ impl RamViewApp {
                 if wparam.0 != 0 {
                     self.window_hidden = false;
                 }
-                let _ = SetTimer(hwnd, TIMER_TICK, 16, None);
+                let _ = SetTimer(hwnd, TIMER_TICK, 33, None);
                 Some(LRESULT(0))
             }
             _ => None,

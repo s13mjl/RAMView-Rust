@@ -263,16 +263,19 @@ fn paint_header(ctx: &mut PaintCtx, layout: &layout::Layout) {
                 );
             }
         }
-
-        x = card.right;
     }
 
-    // Window actions: compact/overlay, settings, coffee, minimize, close
+    // Reserve the card slot even when the card is hidden, otherwise the search
+    // field regains room and pops back out after the card disappears.
+    x = card.right;
+
+    // Window actions: compact/overlay, settings, coffee, minimize, maximize, close
     let actions = [
         (HitId::ToggleMode, "Toggle Compact Strip / Overlay Mode"),
         (HitId::Settings, "Settings & Preferences"),
         (HitId::Coffee, "Buy Me a Coffee / Support Developer"),
         (HitId::Minimize, "Minimize to System Tray"),
+        (HitId::Maximize, "Maximize / Restore Window"),
         (HitId::CloseWindow, "Close (Minimizes to Tray)"),
     ];
     let button_top = center_y - s(14.0);

@@ -160,7 +160,11 @@ fn paint_header(ctx: &mut PaintCtx, layout: &layout::Layout) {
     );
     let mut x = rect.left + s(17.0) + surface.text_width(title, title_font) + s(12.0);
 
-    // RAM counter card
+    // Window actions: compact/overlay, settings, coffee, minimize, close
+    let total_width = s(5.0 * 28.0 + 4.0 * 4.0);
+    let buttons_left = rect.right - total_width;
+
+    // RAM counter card (hidden before the actions when space runs out).
     let summary = vm
         .snapshot
         .as_ref()
@@ -187,69 +191,72 @@ fn paint_header(ctx: &mut PaintCtx, layout: &layout::Layout) {
         right: x + summary_width + usage_width + s(18.0),
         bottom: center_y + card_height / 2,
     };
-    surface.round_rect(
-        card,
-        s(8.0),
-        Some(over(HUD, WHITE, 0x1C)),
-        Some(over(HUD, WHITE, 0x30)),
-    );
 
-    let line_top = card.top + s(4.0);
-    let line_bottom = line_top + s(18.0);
-    surface.text(
-        &summary,
-        RECT {
-            left: card.left + s(9.0),
-            top: line_top,
-            right: card.right - s(9.0),
-            bottom: line_bottom,
-        },
-        summary_font,
-        ACCENT_LIGHT,
-        TextOpts::left(true),
-    );
-    if !usage.is_empty() {
+    if card.right <= buttons_left - s(8.0) {
+        surface.round_rect(
+            card,
+            s(8.0),
+            Some(over(HUD, WHITE, 0x1C)),
+            Some(over(HUD, WHITE, 0x30)),
+        );
+
+        let line_top = card.top + s(4.0);
+        let line_bottom = line_top + s(18.0);
         surface.text(
-            &usage,
+            &summary,
             RECT {
-                left: card.left + s(9.0) + summary_width + s(6.0),
+                left: card.left + s(9.0),
                 top: line_top,
                 right: card.right - s(9.0),
                 bottom: line_bottom,
             },
-            usage_font,
-            TEXT_MUTED,
-            TextOpts::left(false),
+            summary_font,
+            ACCENT_LIGHT,
+            TextOpts::left(true),
         );
-    }
-
-    let bar = RECT {
-        left: card.left + s(9.0),
-        top: card.bottom - s(7.0),
-        right: card.right - s(9.0),
-        bottom: card.bottom - s(4.0),
-    };
-    surface.fill(bar, over(HUD, WHITE, 0x25));
-    let percentage = vm
-        .snapshot
-        .as_ref()
-        .map(|snapshot| snapshot.system_memory_usage_percentage())
-        .unwrap_or(0.0)
-        .clamp(0.0, 100.0);
-    if percentage > 0.0 {
-        let width = ((bar.right - bar.left) as f64 * percentage / 100.0) as i32;
-        if width > 0 {
-            surface.fill(
+        if !usage.is_empty() {
+            surface.text(
+                &usage,
                 RECT {
-                    right: bar.left + width,
-                    ..bar
+                    left: card.left + s(9.0) + summary_width + s(6.0),
+                    top: line_top,
+                    right: card.right - s(9.0),
+                    bottom: line_bottom,
                 },
-                ACCENT,
+                usage_font,
+                TEXT_MUTED,
+                TextOpts::left(false),
             );
         }
-    }
 
-    x = card.right;
+        let bar = RECT {
+            left: card.left + s(9.0),
+            top: card.bottom - s(7.0),
+            right: card.right - s(9.0),
+            bottom: card.bottom - s(4.0),
+        };
+        surface.fill(bar, over(HUD, WHITE, 0x25));
+        let percentage = vm
+            .snapshot
+            .as_ref()
+            .map(|snapshot| snapshot.system_memory_usage_percentage())
+            .unwrap_or(0.0)
+            .clamp(0.0, 100.0);
+        if percentage > 0.0 {
+            let width = ((bar.right - bar.left) as f64 * percentage / 100.0) as i32;
+            if width > 0 {
+                surface.fill(
+                    RECT {
+                        right: bar.left + width,
+                        ..bar
+                    },
+                    ACCENT,
+                );
+            }
+        }
+
+        x = card.right;
+    }
 
     // Window actions: compact/overlay, settings, coffee, minimize, close
     let actions = [
@@ -259,8 +266,6 @@ fn paint_header(ctx: &mut PaintCtx, layout: &layout::Layout) {
         (HitId::Minimize, "Minimize to System Tray"),
         (HitId::CloseWindow, "Close (Minimizes to Tray)"),
     ];
-    let total_width = s(5.0 * 28.0 + 4.0 * 4.0);
-    let buttons_left = rect.right - total_width;
     let button_top = center_y - s(14.0);
 
     for (index, (id, _)) in actions.iter().enumerate() {
@@ -296,11 +301,12 @@ fn paint_header(ctx: &mut PaintCtx, layout: &layout::Layout) {
         });
     }
 
-    // Live search box (§13): fully custom-drawn field with caret and IME support.
+    // Live search box (§13): hidden before the RAM card when the header is tight.
     let search_right = buttons_left - s(14.0);
-    let search_left = (search_right - s(220.0)).max(x + s(14.0));
+    let search_width = s(220.0).min(search_right - x - s(14.0));
+    let search_left = search_right - search_width;
 
-    if search_right - search_left > s(40.0) {
+    if search_width >= s(110.0) {
         let box_rect = RECT {
             left: search_left,
             top: center_y - s(14.0),
@@ -365,6 +371,10 @@ fn paint_header(ctx: &mut PaintCtx, layout: &layout::Layout) {
             box_rect,
             center_y,
         );
+    } else {
+        // Not enough room: drop the search field but keep the card and actions.
+        search.focused = false;
+        search.box_rect = None;
     }
 }
 
@@ -1107,9 +1117,31 @@ fn paint_bottom(ctx: &mut PaintCtx, rect: RECT) {
         ("Highest", "Highest"),
     ];
 
+    // Right-side toggles keep priority; filter chips hide when space is tight.
+    let toggle_font = fonts.get(11.0, false);
+    let group_width = surface.text_width("Group", toggle_font) + s(16.0);
+    let pin_text_width = surface.text_width("Pin", toggle_font);
+    let pin_width = s(11.0) + s(3.0) + pin_text_width + s(16.0);
+    let ghost_width = surface.text_width("Ghost", toggle_font) + s(16.0);
+    let lock_width = s(11.0) + s(16.0);
+    let gap = s(5.0);
+    let total = group_width + pin_width + ghost_width + lock_width + gap * 3;
+
+    let mut chips_total = 0;
+    for (label, _) in presets {
+        chips_total += surface
+            .text_width(label, chip_font)
+            .max(surface.text_width(label, chip_font_bold))
+            + s(24.0);
+    }
+    let show_chips = rect.left + chips_total <= rect.right - total - s(10.0);
+
     let mut x = rect.left;
 
     for (label, preset) in presets {
+        if !show_chips {
+            break;
+        }
         let width = surface
             .text_width(label, chip_font)
             .max(surface.text_width(label, chip_font_bold))
@@ -1156,15 +1188,6 @@ fn paint_bottom(ctx: &mut PaintCtx, rect: RECT) {
     let middle_left = x;
 
     // Right toggles: Group, Pin, Ghost, Lock
-    let toggle_font = fonts.get(11.0, false);
-    let group_width = surface.text_width("Group", toggle_font) + s(16.0);
-    let pin_text_width = surface.text_width("Pin", toggle_font);
-    let pin_width = s(11.0) + s(3.0) + pin_text_width + s(16.0);
-    let ghost_width = surface.text_width("Ghost", toggle_font) + s(16.0);
-    let lock_width = s(11.0) + s(16.0);
-    let gap = s(5.0);
-
-    let total = group_width + pin_width + ghost_width + lock_width + gap * 3;
     let mut bx = rect.right - total;
 
     let toggles = [

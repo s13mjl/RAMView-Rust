@@ -296,6 +296,26 @@ impl Surface {
         }
     }
 
+    /// Translucent fill composited over whatever was drawn underneath.
+    pub fn fill_alpha(&self, rect: RECT, color: Rgb, alpha: u8) {
+        let argb = ((alpha as u32) << 24) | (color.argb() & 0x00FF_FFFF);
+        let mut brush: *mut GpSolidFill = std::ptr::null_mut();
+        unsafe {
+            if GdipCreateSolidFill(argb, &mut brush).0 != 0 {
+                return;
+            }
+            let _ = GdipFillRectangle(
+                self.graphics,
+                brush as *mut GpBrush,
+                rect.left as f32,
+                rect.top as f32,
+                (rect.right - rect.left) as f32,
+                (rect.bottom - rect.top) as f32,
+            );
+            let _ = GdipDeleteBrush(brush as *mut GpBrush);
+        }
+    }
+
     pub fn clear(&self, color: Rgb) {
         self.fill(
             RECT {

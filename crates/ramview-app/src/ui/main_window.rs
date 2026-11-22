@@ -1356,9 +1356,8 @@ fn paint_detail_modal(ctx: &mut PaintCtx, canvas: RECT) {
     let scale = ctx.scale;
     let s = |dip: f32| scale_px(scale, dip);
 
-    // Modal backdrop blocks the treemap beneath it.
-    ctx.surface
-        .fill(canvas, over(HUD, Rgb::new(0, 0, 0), 0x60));
+    // Dim the treemap behind the dialog without hiding it.
+    ctx.surface.fill_alpha(canvas, Rgb::new(0, 0, 0), 0x66);
     ctx.hits.push(HitRegion {
         rect: canvas,
         id: HitId::Blocked,

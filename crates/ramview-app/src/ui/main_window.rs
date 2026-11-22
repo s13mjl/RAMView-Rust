@@ -4,6 +4,7 @@ use ramview_core::models::{
     ProcessMemoryInfo, SystemMemoryVisualState, APP_MODE_COMPACT_STRIP,
 };
 use windows::Win32::Foundation::{POINT, RECT};
+use windows::Win32::UI::WindowsAndMessaging::IsZoomed;
 
 use crate::app::RamViewApp;
 use crate::hit::{HitId, HitRegion};
@@ -32,6 +33,7 @@ pub struct PaintCtx<'a> {
     pub cursor: POINT,
     pub search: &'a mut SearchField,
     pub caret_on: bool,
+    pub maximized: bool,
 }
 
 pub fn scale_px(scale: f32, dip: f32) -> i32 {
@@ -61,6 +63,7 @@ pub fn paint(app: &mut RamViewApp, surface: &Surface) {
         cursor: app.cursor,
         search: &mut app.search,
         caret_on: app.caret_phase,
+        maximized: unsafe { IsZoomed(app.hwnd).as_bool() },
     };
 
     paint_impl(&mut ctx);
@@ -108,10 +111,12 @@ fn paint_header(ctx: &mut PaintCtx, layout: &layout::Layout) {
         vm,
         search,
         caret_on,
+        maximized,
         ..
     } = ctx;
     let scale = *scale;
     let caret_on = *caret_on;
+    let maximized = *maximized;
 
     let rect = layout.header;
     let center_y = (rect.top + rect.bottom) / 2;
@@ -161,8 +166,8 @@ fn paint_header(ctx: &mut PaintCtx, layout: &layout::Layout) {
     );
     let mut x = rect.left + s(17.0) + surface.text_width(title, title_font) + s(12.0);
 
-    // Window actions: compact/overlay, settings, coffee, minimize, close
-    let total_width = s(5.0 * 28.0 + 4.0 * 4.0);
+    // Window actions: compact/overlay, settings, coffee, minimize, maximize, close
+    let total_width = s(6.0 * 28.0 + 5.0 * 4.0);
     let buttons_left = rect.right - total_width;
 
     // RAM counter card (hidden before the actions when space runs out).
@@ -304,6 +309,15 @@ fn paint_header(ctx: &mut PaintCtx, layout: &layout::Layout) {
             ),
             2 => paint_coffee_icon(surface, scale, button),
             3 => paint_minimize_icon(surface, scale, button),
+            4 => paint_glyph(
+                surface,
+                fonts,
+                scale,
+                button,
+                if maximized { "\u{E923}" } else { "\u{E922}" },
+                11.0,
+                TEXT_SECONDARY,
+            ),
             _ => paint_close_icon(surface, scale, button),
         }
 
@@ -1660,7 +1674,7 @@ struct TooltipLine {
     color: Rgb,
 }
 
-fn tooltip_lines(vm: &MainViewModel, id: &HitId) -> Vec<TooltipLine> {
+fn tooltip_lines(vm: &MainViewModel, id: &HitId, maximized: bool) -> Vec<TooltipLine> {
     let process = match id {
         HitId::Box(key) => vm.processes.iter().find(|p| &key_for(p) == key),
         HitId::StripItem(pid) => vm.processes.iter().find(|p| p.process_id == *pid),
@@ -1728,6 +1742,13 @@ fn tooltip_lines(vm: &MainViewModel, id: &HitId) -> Vec<TooltipLine> {
             "请喝咖啡 / 支持开发者",
         ),
         HitId::Minimize => tr(lang, "Minimize to System Tray", "最小化到系统托盘"),
+        HitId::Maximize => {
+            if maximized {
+                tr(lang, "Restore Down", "还原窗口")
+            } else {
+                tr(lang, "Maximize Window", "最大化窗口")
+            }
+        }
         HitId::CloseWindow => tr(lang, "Close (Minimizes to Tray)", "关闭（最小化到托盘）"),
         HitId::ToggleGroup => tr(
             lang,
@@ -1760,7 +1781,7 @@ fn paint_tooltip(ctx: &mut PaintCtx, canvas: RECT) {
     let Some(id) = ctx.tooltip.clone() else {
         return;
     };
-    let lines = tooltip_lines(ctx.vm, &id);
+    let lines = tooltip_lines(ctx.vm, &id, ctx.maximized);
     if lines.is_empty() {
         return;
     }

@@ -725,6 +725,9 @@ impl RamViewApp {
             return;
         }
         unsafe {
+            if IsZoomed(self.hwnd).as_bool() {
+                let _ = ShowWindow(self.hwnd, SW_RESTORE);
+            }
             let _ = SetWindowPos(
                 self.hwnd,
                 None,
@@ -997,6 +1000,13 @@ impl RamViewApp {
             HitId::Settings => self.open_settings(),
             HitId::Coffee => window::open_url("https://buymeacoffee.com/ahmadhassan806"),
             HitId::Minimize => self.hide_window(true),
+            HitId::Maximize => unsafe {
+                if IsZoomed(self.hwnd).as_bool() {
+                    let _ = ShowWindow(self.hwnd, SW_RESTORE);
+                } else {
+                    let _ = ShowWindow(self.hwnd, SW_MAXIMIZE);
+                }
+            },
             HitId::CloseWindow => self.hide_window(false),
             HitId::Chip(preset) => {
                 if self.vm.filter_preset != preset {
@@ -1185,6 +1195,10 @@ impl RamViewApp {
             WM_NCACTIVATE => Some(LRESULT(1)),
             WM_NCUAHDRAWCAPTION | WM_NCUAHDRAWFRAME => Some(LRESULT(0)),
             WM_NCHITTEST => {
+                // A maximized window has no resize borders.
+                if IsZoomed(hwnd).as_bool() {
+                    return Some(LRESULT(HTCLIENT as isize));
+                }
                 let x = (lparam.0 as u32 & 0xFFFF) as i16 as i32;
                 let y = ((lparam.0 as u32 >> 16) & 0xFFFF) as i16 as i32;
                 let mut window = RECT::default();
@@ -1612,6 +1626,7 @@ fn has_tooltip(id: &HitId) -> bool {
             | HitId::Settings
             | HitId::Coffee
             | HitId::Minimize
+            | HitId::Maximize
             | HitId::CloseWindow
             | HitId::ToggleGroup
             | HitId::TogglePin

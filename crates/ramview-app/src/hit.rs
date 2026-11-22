@@ -12,6 +12,7 @@ pub enum HitId {
     TogglePin,
     ToggleGhost,
     ToggleLock,
+    Maximize,
     Box(String),
     StripItem(u32),
     ModalClose,

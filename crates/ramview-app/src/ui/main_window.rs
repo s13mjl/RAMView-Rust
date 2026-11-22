@@ -1,4 +1,5 @@
 use ramview_core::algorithms::TreemapRectangle;
+use ramview_core::i18n::{tr, Language};
 use ramview_core::models::{
     ProcessMemoryInfo, SystemMemoryVisualState, APP_MODE_COMPACT_STRIP,
 };
@@ -169,11 +170,19 @@ fn paint_header(ctx: &mut PaintCtx, layout: &layout::Layout) {
         .snapshot
         .as_ref()
         .map(|snapshot| snapshot.summary_text())
-        .unwrap_or_else(|| "Scanning RAM...".to_string());
+        .unwrap_or_else(|| {
+            tr(vm.language, "Scanning RAM...", "正在扫描内存...").to_string()
+        });
     let usage = vm
         .snapshot
         .as_ref()
-        .map(|snapshot| format!("• {:.1}% Used", snapshot.system_memory_usage_percentage()))
+        .map(|snapshot| {
+            let percentage = snapshot.system_memory_usage_percentage();
+            match vm.language {
+                Language::Chinese => format!("• 已用 {:.1}%", percentage),
+                Language::English => format!("• {:.1}% Used", percentage),
+            }
+        })
         .unwrap_or_default();
 
     let summary_font = fonts.get(13.0, true);
@@ -370,6 +379,7 @@ fn paint_header(ctx: &mut PaintCtx, layout: &layout::Layout) {
             scale,
             box_rect,
             center_y,
+            vm.language,
         );
     } else {
         // Not enough room: drop the search field but keep the card and actions.
@@ -521,6 +531,7 @@ fn paint_search_field(
     scale: f32,
     box_rect: RECT,
     center_y: i32,
+    language: Language,
 ) {
     let s = |dip: f32| scale_px(scale, dip);
     let font = fonts.get(12.0, false);
@@ -576,7 +587,7 @@ fn paint_search_field(
 
     if search.text.is_empty() && search.composition.is_empty() && !search.focused {
         surface.text(
-            "Filter processes...",
+            tr(language, "Filter processes...", "搜索进程..."),
             text_area,
             font,
             Rgb::new(0x7C, 0x8A, 0xA0),
@@ -744,7 +755,11 @@ fn paint_banner(ctx: &mut PaintCtx, rect: RECT) {
 
     let font = ctx.fonts.get(11.0, false);
     let text = if ctx.vm.click_through {
-        "Ghost (Click-Through) Mode Active: mouse clicks pass directly through to background apps. Press Ctrl+Shift+R or use tray icon to toggle."
+        tr(
+            ctx.vm.language,
+            "Ghost (Click-Through) Mode Active: mouse clicks pass directly through to background apps. Press Ctrl+Shift+R or use tray icon to toggle.",
+            "穿透（点击穿透）模式已启用：鼠标点击会直接穿透到后台应用。按 Ctrl+Shift+R 或使用托盘图标切换。",
+        )
     } else {
         ""
     };
@@ -1110,19 +1125,23 @@ fn paint_bottom(ctx: &mut PaintCtx, rect: RECT) {
     let chip_font = fonts.get(11.0, false);
     let chip_font_bold = fonts.get(11.0, true);
 
+    let lang = vm.language;
     let presets: [(&str, &'static str); 4] = [
-        ("All", "All"),
-        ("Apps", "Applications"),
-        ("System", "System"),
-        ("Highest", "Highest"),
+        (tr(lang, "All", "全部"), "All"),
+        (tr(lang, "Apps", "应用"), "Apps"),
+        (tr(lang, "System", "系统"), "System"),
+        (tr(lang, "Highest", "最高"), "Highest"),
     ];
 
     // Right-side toggles keep priority; filter chips hide when space is tight.
     let toggle_font = fonts.get(11.0, false);
-    let group_width = surface.text_width("Group", toggle_font) + s(16.0);
-    let pin_text_width = surface.text_width("Pin", toggle_font);
+    let group_label = tr(lang, "Group", "分组");
+    let pin_label = tr(lang, "Pin", "置顶");
+    let ghost_label = tr(lang, "Ghost", "穿透");
+    let group_width = surface.text_width(group_label, toggle_font) + s(16.0);
+    let pin_text_width = surface.text_width(pin_label, toggle_font);
     let pin_width = s(11.0) + s(3.0) + pin_text_width + s(16.0);
-    let ghost_width = surface.text_width("Ghost", toggle_font) + s(16.0);
+    let ghost_width = surface.text_width(ghost_label, toggle_font) + s(16.0);
     let lock_width = s(11.0) + s(16.0);
     let gap = s(5.0);
     let total = group_width + pin_width + ghost_width + lock_width + gap * 3;
@@ -1191,9 +1210,9 @@ fn paint_bottom(ctx: &mut PaintCtx, rect: RECT) {
     let mut bx = rect.right - total;
 
     let toggles = [
-        (HitId::ToggleGroup, "Group", vm.is_grouped, 0u8),
-        (HitId::TogglePin, "Pin", vm.always_on_top, 1),
-        (HitId::ToggleGhost, "Ghost", vm.click_through, 2),
+        (HitId::ToggleGroup, group_label, vm.is_grouped, 0u8),
+        (HitId::TogglePin, pin_label, vm.always_on_top, 1),
+        (HitId::ToggleGhost, ghost_label, vm.click_through, 2),
         (HitId::ToggleLock, "", vm.lock_position, 3),
     ];
 
@@ -1321,6 +1340,7 @@ fn paint_detail_modal(ctx: &mut PaintCtx, canvas: RECT) {
     let Some(process) = ctx.vm.selected_process.clone() else {
         return;
     };
+    let lang = ctx.vm.language;
 
     let card_width = s(380.0).min(canvas.right - canvas.left - s(8.0));
     let card_height = s(250.0).min(canvas.bottom - canvas.top - s(8.0));
@@ -1398,7 +1418,10 @@ fn paint_detail_modal(ctx: &mut PaintCtx, canvas: RECT) {
         TextOpts::left(false),
     );
     ctx.surface.text(
-        &format!("• {} instances", process.instance_count),
+        &match lang {
+            Language::Chinese => format!("• {} 个实例", process.instance_count),
+            Language::English => format!("• {} instances", process.instance_count),
+        },
         RECT {
             left: name_left + pid_width + s(6.0),
             ..pid_row
@@ -1443,7 +1466,7 @@ fn paint_detail_modal(ctx: &mut PaintCtx, canvas: RECT) {
     let mut row_top = details.top + s(9.0);
 
     ctx.surface.text(
-        "Working Set (RAM):",
+        tr(lang, "Working Set (RAM):", "内存占用 (RAM)："),
         RECT {
             left: row_left,
             top: row_top,
@@ -1469,7 +1492,7 @@ fn paint_detail_modal(ctx: &mut PaintCtx, canvas: RECT) {
 
     row_top += s(20.0);
     ctx.surface.text(
-        "Tracked Share:",
+        tr(lang, "Tracked Share:", "占比："),
         RECT {
             left: row_left,
             top: row_top,
@@ -1496,7 +1519,8 @@ fn paint_detail_modal(ctx: &mut PaintCtx, canvas: RECT) {
     if let Some(path) = &process.executable_path {
         row_top += s(18.0);
         let path_font = ctx.fonts.get(11.0, false);
-        let path_left = row_left + s(36.0);
+        let path_label = tr(lang, "Path:", "路径：");
+        let path_left = row_left + ctx.surface.text_width(path_label, path_font) + s(6.0);
         let lines = wrap_text(
             ctx.surface,
             path,
@@ -1506,14 +1530,14 @@ fn paint_detail_modal(ctx: &mut PaintCtx, canvas: RECT) {
         );
 
         ctx.surface.text(
-            "Path:",
+            path_label,
             RECT {
                 left: row_left,
                 top: row_top,
-                right: row_left + s(34.0),
+                right: path_left,
                 bottom: row_top + s(16.0),
             },
-            ctx.fonts.get(11.0, false),
+            path_font,
             TEXT_MUTED,
             TextOpts::left(false),
         );
@@ -1539,7 +1563,7 @@ fn paint_detail_modal(ctx: &mut PaintCtx, canvas: RECT) {
     let actions_top = inner.bottom - s(26.0);
     let action_font = ctx.fonts.get(11.0, false);
 
-    let end_label = "End Process";
+    let end_label = tr(lang, "End Process", "结束进程");
     let end_width = ctx.surface.text_width(end_label, action_font) + s(20.0);
     let end_rect = RECT {
         left: inner.right - end_width,
@@ -1561,7 +1585,7 @@ fn paint_detail_modal(ctx: &mut PaintCtx, canvas: RECT) {
         id: HitId::ModalEnd,
     });
 
-    let copy_label = "Copy Info";
+    let copy_label = tr(lang, "Copy Info", "复制信息");
     let copy_width = ctx.surface.text_width(copy_label, action_font) + s(20.0);
     let copy_rect = RECT {
         left: end_rect.left - s(6.0) - copy_width,
@@ -1579,7 +1603,7 @@ fn paint_detail_modal(ctx: &mut PaintCtx, canvas: RECT) {
     });
 
     if process.executable_path.is_some() {
-        let open_label = "Open Folder";
+        let open_label = tr(lang, "Open Folder", "打开文件夹");
         let open_width = ctx.surface.text_width(open_label, action_font) + s(20.0);
         let open_rect = RECT {
             left: inner.left,
@@ -1649,13 +1673,21 @@ fn tooltip_lines(vm: &MainViewModel, id: &HitId) -> Vec<TooltipLine> {
                 color: WHITE,
             },
             TooltipLine {
-                text: format!("RAM: {}", process.formatted_memory()),
+                text: format!(
+                    "{}: {}",
+                    tr(vm.language, "RAM", "内存"),
+                    process.formatted_memory()
+                ),
                 size: 12.0,
                 bold: false,
                 color: ACCENT_CYAN,
             },
             TooltipLine {
-                text: format!("Tracked Share: {}", process.formatted_percentage()),
+                text: format!(
+                    "{}: {}",
+                    tr(vm.language, "Tracked Share", "占比"),
+                    process.formatted_percentage()
+                ),
                 size: 11.0,
                 bold: false,
                 color: TEXT_MUTED_2,
@@ -1667,7 +1699,11 @@ fn tooltip_lines(vm: &MainViewModel, id: &HitId) -> Vec<TooltipLine> {
                 color: TEXT_MUTED_2,
             },
             TooltipLine {
-                text: format!("Instances: {}", process.instance_count),
+                text: format!(
+                    "{}: {}",
+                    tr(vm.language, "Instances", "实例数"),
+                    process.instance_count
+                ),
                 size: 11.0,
                 bold: false,
                 color: TEXT_MUTED_2,
@@ -1675,16 +1711,37 @@ fn tooltip_lines(vm: &MainViewModel, id: &HitId) -> Vec<TooltipLine> {
         ];
     }
 
+    let lang = vm.language;
     let text = match id {
-        HitId::ToggleMode => "Toggle Compact Strip / Overlay Mode",
-        HitId::Settings => "Settings & Preferences",
-        HitId::Coffee => "Buy Me a Coffee / Support Developer",
-        HitId::Minimize => "Minimize to System Tray",
-        HitId::CloseWindow => "Close (Minimizes to Tray)",
-        HitId::ToggleGroup => "Toggle process grouping (aggregates chrome instances, etc.)",
-        HitId::TogglePin => "Pin as Always on Top HUD",
-        HitId::ToggleGhost => "Toggle click-through mode (transparent to mouse)",
-        HitId::ToggleLock => "Lock overlay position (prevents moving/dragging)",
+        HitId::ToggleMode => tr(
+            lang,
+            "Toggle Compact Strip / Overlay Mode",
+            "切换紧凑条 / 悬浮模式",
+        ),
+        HitId::Settings => tr(lang, "Settings & Preferences", "设置与偏好"),
+        HitId::Coffee => tr(
+            lang,
+            "Buy Me a Coffee / Support Developer",
+            "请喝咖啡 / 支持开发者",
+        ),
+        HitId::Minimize => tr(lang, "Minimize to System Tray", "最小化到系统托盘"),
+        HitId::CloseWindow => tr(lang, "Close (Minimizes to Tray)", "关闭（最小化到托盘）"),
+        HitId::ToggleGroup => tr(
+            lang,
+            "Toggle process grouping (aggregates chrome instances, etc.)",
+            "切换进程分组（合并 Chrome 等进程的多个实例）",
+        ),
+        HitId::TogglePin => tr(lang, "Pin as Always on Top HUD", "置顶显示（HUD 悬浮）"),
+        HitId::ToggleGhost => tr(
+            lang,
+            "Toggle click-through mode (transparent to mouse)",
+            "切换点击穿透模式（鼠标可穿透）",
+        ),
+        HitId::ToggleLock => tr(
+            lang,
+            "Lock overlay position (prevents moving/dragging)",
+            "锁定窗口位置（禁止移动/拖动）",
+        ),
         _ => return Vec::new(),
     };
 

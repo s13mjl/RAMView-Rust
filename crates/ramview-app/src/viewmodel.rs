@@ -1,4 +1,5 @@
 use ramview_core::algorithms::{SquarifiedTreemap, TreemapRectangle};
+use ramview_core::i18n::{tr, Language};
 use ramview_core::memory_calculator::MemoryCalculator;
 use ramview_core::models::{
     AppSettings, MemorySnapshot, ProcessMemoryInfo, SystemMemoryVisualState, APP_MODE_COMPACT_STRIP,
@@ -23,6 +24,7 @@ pub struct MainViewModel {
     pub canvas_width: f64,
     pub canvas_height: f64,
     pub status_message: String,
+    pub language: Language,
 }
 
 impl MainViewModel {
@@ -43,7 +45,8 @@ impl MainViewModel {
             visual_state: SystemMemoryVisualState::Normal,
             canvas_width: 520.0,
             canvas_height: 280.0,
-            status_message: "Ready".to_string(),
+            status_message: tr(settings.language, "Ready", "就绪").to_string(),
+            language: settings.language,
         }
     }
 
@@ -123,19 +126,34 @@ impl MainViewModel {
     /// Mirrors MainViewModel.CopyProcessInfo text.
     pub fn copy_process_info_text(&self) -> Option<String> {
         let selected = self.selected_process.as_ref()?;
+        let t = self.language;
         let mut info = String::new();
-        info.push_str(&format!("Process: {}\n", selected.process_name));
-        info.push_str(&format!("PID: {}\n", selected.process_id));
-        info.push_str(&format!("Working Set: {}\n", selected.formatted_memory()));
         info.push_str(&format!(
-            "Tracked Share: {}\n",
+            "{}: {}\n",
+            tr(t, "Process", "进程"),
+            selected.process_name
+        ));
+        info.push_str(&format!("PID: {}\n", selected.process_id));
+        info.push_str(&format!(
+            "{}: {}\n",
+            tr(t, "Working Set", "内存占用"),
+            selected.formatted_memory()
+        ));
+        info.push_str(&format!(
+            "{}: {}\n",
+            tr(t, "Tracked Share", "占比"),
             selected.formatted_percentage()
         ));
         info.push_str(&format!(
-            "Path: {}\n",
+            "{}: {}\n",
+            tr(t, "Path", "路径"),
             selected.executable_path.as_deref().unwrap_or("N/A")
         ));
-        info.push_str(&format!("Instances: {}", selected.instance_count));
+        info.push_str(&format!(
+            "{}: {}",
+            tr(t, "Instances", "实例数"),
+            selected.instance_count
+        ));
         Some(info)
     }
 }

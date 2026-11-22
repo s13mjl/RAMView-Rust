@@ -1,6 +1,7 @@
 pub mod algorithms;
 pub mod format;
 pub mod hotkey;
+pub mod i18n;
 pub mod memory_calculator;
 pub mod metrics;
 pub mod models;

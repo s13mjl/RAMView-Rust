@@ -2,6 +2,7 @@ use std::sync::atomic::{AtomicPtr, Ordering};
 use std::sync::{mpsc, Arc};
 use std::time::Instant;
 
+use ramview_core::i18n::{tr, Language};
 use ramview_core::models::{ProcessMemoryInfo, APP_MODE_COMPACT_STRIP};
 use ramview_platform::api_server::LocalApiServer;
 use ramview_platform::icon_extractor::IconExtractor;
@@ -112,6 +113,7 @@ pub struct RamViewApp {
     pub settings_scroll: i32,
     pub settings_max_scroll: i32,
     pub settings_form: SettingsForm,
+    settings_language_backup: Language,
 
     terminate_tx: mpsc::Sender<TerminateResult>,
     terminate_rx: mpsc::Receiver<TerminateResult>,
@@ -125,7 +127,10 @@ pub struct RamViewApp {
 impl RamViewApp {
     fn new() -> Self {
         let settings = SettingsService::new(None);
-        let vm = MainViewModel::new(settings.current_settings());
+        let language = settings.load_language();
+        let mut vm = MainViewModel::new(settings.current_settings());
+        vm.language = language;
+        vm.status_message = tr(language, "Ready", "就绪").to_string();
         let (terminate_tx, terminate_rx) = mpsc::channel();
 
         Self {
@@ -133,6 +138,7 @@ impl RamViewApp {
             settings_form: SettingsForm::from_settings(
                 settings.current_settings(),
                 StartupManager::is_startup_enabled(),
+                language,
             ),
             settings,
             vm,
@@ -162,6 +168,7 @@ impl RamViewApp {
             settings_drag: None,
             settings_scroll: 0,
             settings_max_scroll: 0,
+            settings_language_backup: language,
             terminate_tx,
             terminate_rx,
             started: Instant::now(),
@@ -366,6 +373,7 @@ impl RamViewApp {
         self.shell = Some(ShellService::start(
             "RAM View — Live System Memory",
             &self.settings.current_settings().global_hotkey,
+            self.vm.language,
             waker,
         ));
     }
@@ -625,16 +633,26 @@ impl RamViewApp {
         }
         for result in results {
             if result.success {
-                self.vm.status_message = format!("Terminated {}", result.process_name);
+                self.vm.status_message = format!(
+                    "{} {}",
+                    tr(self.vm.language, "Terminated", "已结束"),
+                    result.process_name
+                );
                 self.vm.selected_process = None;
                 self.trigger_poll();
             } else {
-                self.alert(
-                    "Termination Failed",
-                    &format!(
+                let message = match self.vm.language {
+                    Language::Chinese => {
+                        format!("无法结束 {}，可能权限不足。", result.process_name)
+                    }
+                    Language::English => format!(
                         "Could not terminate {}. You may lack sufficient privileges.",
                         result.process_name
                     ),
+                };
+                self.alert(
+                    tr(self.vm.language, "Termination Failed", "结束进程失败"),
+                    &message,
                 );
             }
             self.invalidate();
@@ -689,7 +707,11 @@ impl RamViewApp {
             if let Some(shell) = &self.shell {
                 shell.show_balloon(
                     "RAM View",
-                    "RAM View is running in the background. Access anytime from the system tray.",
+                    tr(
+                        self.vm.language,
+                        "RAM View is running in the background. Access anytime from the system tray.",
+                        "RAM View 正在后台运行，可随时从系统托盘打开。",
+                    ),
                 );
             }
         }
@@ -762,9 +784,11 @@ impl RamViewApp {
     fn open_settings(&mut self) {
         self.search.focused = false;
         self.invalidate();
+        self.settings_language_backup = self.vm.language;
         self.settings_form = SettingsForm::from_settings(
             self.settings.current_settings(),
             StartupManager::is_startup_enabled(),
+            self.vm.language,
         );
         self.settings_scroll = 0;
         self.settings_surface = None;
@@ -812,7 +836,11 @@ impl RamViewApp {
         let screen_width = GetSystemMetrics(SM_CXSCREEN);
         let screen_height = GetSystemMetrics(SM_CYSCREEN);
 
-        let title = native_wide("RAM View — Settings");
+        let title = native_wide(tr(
+            self.vm.language,
+            "RAM View — Settings",
+            "RAM View — 设置",
+        ));
         let hwnd = CreateWindowExW(
             WINDOW_EX_STYLE(0),
             class_name,
@@ -863,6 +891,46 @@ impl RamViewApp {
         self.settings_pressed = None;
     }
 
+    /// Applies a UI language immediately: status text, tray menu, and a repaint.
+    fn set_language(&mut self, language: Language) {
+        self.settings_form.language = language;
+        if self.vm.language == language {
+            return;
+        }
+
+        let was_ready = self.vm.status_message == tr(self.vm.language, "Ready", "就绪");
+        self.vm.language = language;
+        if was_ready {
+            self.vm.status_message = tr(language, "Ready", "就绪").to_string();
+        }
+        if let Some(shell) = &self.shell {
+            shell.set_language(language);
+        }
+
+        self.invalidate();
+        if !self.settings_hwnd.is_invalid() {
+            unsafe {
+                let title = native_wide(tr(
+                    language,
+                    "RAM View — Settings",
+                    "RAM View — 设置",
+                ));
+                let _ = SetWindowTextW(
+                    self.settings_hwnd,
+                    PCWSTR::from_raw(title.as_ptr()),
+                );
+                let _ = InvalidateRect(self.settings_hwnd, None, false);
+            }
+        }
+    }
+
+    /// Drops the language previewed in the settings window and closes it.
+    fn cancel_settings(&mut self) {
+        let backup = self.settings_language_backup;
+        self.set_language(backup);
+        self.close_settings();
+    }
+
     fn save_settings(&mut self) {
         let form = self.settings_form.clone();
         let mut settings = self.settings.current_settings().clone();
@@ -876,6 +944,7 @@ impl RamViewApp {
         settings.is_grouped = form.is_grouped;
         settings.show_system_processes = form.show_system;
         settings.start_with_windows = form.start_with_windows;
+        settings.language = form.language;
 
         StartupManager::set_startup(settings.start_with_windows);
         self.settings.save_settings(settings.clone());
@@ -885,6 +954,7 @@ impl RamViewApp {
         self.vm.click_through = settings.click_through;
         self.vm.lock_position = settings.lock_position;
         self.vm.is_grouped = settings.is_grouped;
+        self.set_language(form.language);
 
         self.update_layered_alpha(self.hwnd);
         self.apply_topmost();
@@ -977,8 +1047,14 @@ impl RamViewApp {
                 if let Some(text) = self.vm.copy_process_info_text() {
                     ramview_platform::clipboard::set_text(self.hwnd, &text);
                     if let Some(process) = &self.vm.selected_process {
-                        self.vm.status_message =
-                            format!("Copied {} info to clipboard", process.process_name);
+                        self.vm.status_message = match self.vm.language {
+                            Language::Chinese => {
+                                format!("已将 {} 的信息复制到剪贴板", process.process_name)
+                            }
+                            Language::English => {
+                                format!("Copied {} info to clipboard", process.process_name)
+                            }
+                        };
                     }
                 }
             }
@@ -1003,19 +1079,41 @@ impl RamViewApp {
     }
 
     fn request_terminate(&mut self, process: ProcessMemoryInfo) {
+        let language = self.vm.language;
         if let Err(reason) =
             self.terminator
                 .can_terminate(process.process_id, &process.process_name)
         {
-            self.alert("Protected System Process", &reason);
+            let message = match language {
+                Language::Chinese => format!(
+                    "无法结束 '{}' (PID {})：这是受保护的 Windows 核心进程，结束它会导致系统崩溃或不稳定。",
+                    process.process_name, process.process_id
+                ),
+                Language::English => reason,
+            };
+            self.alert(
+                tr(language, "Protected System Process", "受保护的系统进程"),
+                &message,
+            );
             return;
         }
 
-        let message = native_wide(&format!(
-            "Are you sure you want to end process '{}' (PID: {})?",
-            process.process_name, process.process_id
+        let message = match language {
+            Language::Chinese => format!(
+                "确定要结束进程 '{}' (PID: {}) 吗？",
+                process.process_name, process.process_id
+            ),
+            Language::English => format!(
+                "Are you sure you want to end process '{}' (PID: {})?",
+                process.process_name, process.process_id
+            ),
+        };
+        let message = native_wide(&message);
+        let title = native_wide(tr(
+            language,
+            "End Process Confirmation",
+            "结束进程确认",
         ));
-        let title = native_wide("End Process Confirmation");
 
         let answer = unsafe {
             MessageBoxW(
@@ -1483,10 +1581,18 @@ impl RamViewApp {
 
     fn activate_settings(&mut self, id: HitId) {
         match id {
-            HitId::SettingsClose | HitId::SettingsCancel => self.close_settings(),
+            HitId::SettingsClose | HitId::SettingsCancel => self.cancel_settings(),
             HitId::SettingsSave => self.save_settings(),
             HitId::SettingsCoffee => window::open_url("https://buymeacoffee.com/ahmadhassan806"),
             HitId::SettingsCheck(index) => settings_window::toggle_check(self, index),
+            HitId::SettingsLanguage(index) => {
+                let language = if index == 0 {
+                    Language::Chinese
+                } else {
+                    Language::English
+                };
+                self.set_language(language);
+            }
             _ => {}
         }
         if !self.settings_hwnd.is_invalid() {

@@ -4,6 +4,7 @@ use std::sync::{Arc, Mutex, OnceLock};
 use std::thread::JoinHandle;
 
 use ramview_core::hotkey::{parse_chord, MOD_NOREPEAT};
+use ramview_core::i18n::{tr, Language};
 use windows::core::PCWSTR;
 use windows::Win32::Foundation::{
     CloseHandle, HANDLE, HINSTANCE, HWND, LPARAM, LRESULT, POINT, WPARAM, WAIT_OBJECT_0,
@@ -16,8 +17,9 @@ use windows::Win32::UI::Shell::{
     NIM_MODIFY, NOTIFYICONDATAW, NOTIFYICONDATAW_0,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    AppendMenuW, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyMenu, DestroyWindow,
-    DispatchMessageW, GetCursorPos, LoadCursorW, LoadIconW, MF_SEPARATOR, MF_STRING,
+    AppendMenuW, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DeleteMenu, DestroyMenu,
+    DestroyWindow, DispatchMessageW, GetCursorPos, LoadCursorW, LoadIconW, MF_BYPOSITION,
+    MF_SEPARATOR, MF_STRING,
     MSG_WAIT_FOR_MULTIPLE_OBJECTS_EX_FLAGS, MsgWaitForMultipleObjectsEx, PM_REMOVE, PeekMessageW,
     PostMessageW, PostQuitMessage, RegisterClassW, SetForegroundWindow, TrackPopupMenu,
     TranslateMessage, HICON, HMENU, IDC_ARROW, IDI_APPLICATION, QS_ALLINPUT, TPM_BOTTOMALIGN,
@@ -46,6 +48,7 @@ pub enum ShellEvent {
 enum ShellCommand {
     SetTooltip(String),
     ShowBalloon(String, String),
+    SetLanguage(Language),
     Shutdown,
 }
 
@@ -78,6 +81,7 @@ impl ShellService {
     pub fn start(
         initial_tooltip: &str,
         hotkey_chord: &str,
+        language: Language,
         wake_ui: Arc<dyn Fn() + Send + Sync>,
     ) -> Self {
         let (command_tx, command_rx) = channel::<ShellCommand>();
@@ -91,7 +95,14 @@ impl ShellService {
 
         let thread_wake_event = wake_event.clone();
         let handle = std::thread::spawn(move || {
-            run_shell_thread(command_rx, event_tx, initial, &chord, thread_wake_event);
+            run_shell_thread(
+                command_rx,
+                event_tx,
+                initial,
+                &chord,
+                language,
+                thread_wake_event,
+            );
         });
 
         Self {
@@ -135,6 +146,12 @@ impl ShellService {
         self.signal();
     }
 
+    /// Relabels the tray menu when the user switches UI language.
+    pub fn set_language(&self, language: Language) {
+        let _ = self.command_tx.send(ShellCommand::SetLanguage(language));
+        self.signal();
+    }
+
     pub fn try_recv(&self) -> Option<ShellEvent> {
         match self.event_rx.try_recv() {
             Ok(event) => Some(event),
@@ -157,11 +174,43 @@ impl Drop for ShellService {
     }
 }
 
+fn populate_menu(menu: HMENU, language: Language) {
+    unsafe {
+        while DeleteMenu(menu, 0, MF_BYPOSITION).is_ok() {}
+
+        let items: [(u32, &str); 5] = [
+            (
+                1,
+                tr(language, "Show / Hide RAM View", "显示 / 隐藏 RAM View"),
+            ),
+            (2, tr(language, "Compact Mode", "紧凑模式")),
+            (
+                3,
+                tr(
+                    language,
+                    "Toggle Ghost (Click-Through)",
+                    "切换穿透模式",
+                ),
+            ),
+            (4, tr(language, "Settings", "设置")),
+            (5, tr(language, "Refresh", "刷新")),
+        ];
+        for (id, label) in items {
+            let buffer = wide(label);
+            let _ = AppendMenuW(menu, MF_STRING, id as usize, pcwstr(&buffer));
+        }
+        let _ = AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null());
+        let exit_label = wide(tr(language, "Exit", "退出"));
+        let _ = AppendMenuW(menu, MF_STRING, 6usize, pcwstr(&exit_label));
+    }
+}
+
 fn run_shell_thread(
     command_rx: Receiver<ShellCommand>,
     event_tx: Sender<ShellEvent>,
     initial_tooltip: String,
     hotkey_chord: &str,
+    language: Language,
     wake_event_flag: Arc<AtomicIsize>,
 ) {
     let _ = EVENT_TX.set(Mutex::new(event_tx));
@@ -237,20 +286,7 @@ fn run_shell_thread(
         };
         MENU_HANDLE.store(menu.0 as isize, Ordering::Relaxed);
 
-        let items: [(u32, &str); 5] = [
-            (1, "Show / Hide RAM View"),
-            (2, "Compact Mode"),
-            (3, "Toggle Ghost (Click-Through)"),
-            (4, "Settings"),
-            (5, "Refresh"),
-        ];
-        for (id, label) in items {
-            let buffer = wide(label);
-            let _ = AppendMenuW(menu, MF_STRING, id as usize, pcwstr(&buffer));
-        }
-        let _ = AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null());
-        let exit_label = wide("Exit");
-        let _ = AppendMenuW(menu, MF_STRING, 6usize, pcwstr(&exit_label));
+        populate_menu(menu, language);
 
         // Global hotkey (Ctrl+Shift+R by default)
         let (modifiers, vk) = parse_chord(hotkey_chord);
@@ -292,6 +328,9 @@ fn run_shell_thread(
                             icon_data.dwInfoFlags = NIIF_INFO;
                             icon_data.Anonymous = NOTIFYICONDATAW_0 { uTimeout: 1500 };
                             let _ = Shell_NotifyIconW(NIM_MODIFY, &icon_data);
+                        }
+                        Ok(ShellCommand::SetLanguage(language)) => {
+                            populate_menu(menu, language);
                         }
                         Ok(ShellCommand::Shutdown) => {
                             running = false;

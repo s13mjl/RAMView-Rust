@@ -25,6 +25,7 @@ pub enum HitId {
     SettingsCoffee,
     SettingsSlider(u8),
     SettingsCheck(u8),
+    SettingsLanguage(u8),
 }
 
 pub struct HitRegion {

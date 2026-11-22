@@ -1,6 +1,8 @@
 use chrono::{DateTime, Local, Utc};
 use serde::{Deserialize, Serialize};
 
+use crate::i18n::Language;
+
 /// User-friendly byte formatting matching ProcessMemoryInfo.FormatBytes (§6).
 pub fn format_bytes(bytes: i64) -> String {
     if bytes <= 0 {
@@ -144,6 +146,7 @@ pub struct AppSettings {
     pub theme: String,
     pub filter_preset: String,
     pub global_hotkey: String,
+    pub language: Language,
 }
 
 impl Default for AppSettings {
@@ -169,6 +172,7 @@ impl Default for AppSettings {
             theme: "Dark".to_string(),
             filter_preset: "All".to_string(),
             global_hotkey: "Ctrl+Shift+R".to_string(),
+            language: Language::default(),
         }
     }
 }

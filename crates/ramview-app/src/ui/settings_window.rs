@@ -1,3 +1,4 @@
+use ramview_core::i18n::{tr, Language};
 use ramview_core::models::AppSettings;
 use windows::Win32::Foundation::RECT;
 
@@ -22,10 +23,15 @@ pub struct SettingsForm {
     pub is_grouped: bool,
     pub show_system: bool,
     pub start_with_windows: bool,
+    pub language: Language,
 }
 
 impl SettingsForm {
-    pub fn from_settings(settings: &AppSettings, startup_enabled: bool) -> Self {
+    pub fn from_settings(
+        settings: &AppSettings,
+        startup_enabled: bool,
+        language: Language,
+    ) -> Self {
         Self {
             refresh_interval_ms: settings.refresh_interval_ms as f64,
             window_opacity: settings.window_opacity,
@@ -36,6 +42,7 @@ impl SettingsForm {
             is_grouped: settings.is_grouped,
             show_system: settings.show_system_processes,
             start_with_windows: startup_enabled,
+            language,
         }
     }
 }
@@ -192,6 +199,7 @@ pub fn paint(app: &mut RamViewApp, surface: &Surface) {
     let height = surface.height;
     let pad = s(scale, 20.0);
     let geo = geometry(scale, width, height, app.settings_scroll);
+    let lang = app.settings_form.language;
 
     surface.begin_frame();
     surface.clear(CARD);
@@ -212,7 +220,7 @@ pub fn paint(app: &mut RamViewApp, surface: &Surface) {
     // Header
     let title_font = app.fonts.get(16.0, true);
     surface.text(
-        "Settings & Preferences",
+        tr(lang, "Settings & Preferences", "设置与偏好"),
         RECT {
             left: pad,
             top: pad,
@@ -259,9 +267,17 @@ pub fn paint(app: &mut RamViewApp, surface: &Surface) {
     let label_font = app.fonts.get(12.0, true);
     let value_font = app.fonts.get(11.0, false);
     let slider_labels = [
-        "Update Cadence (Polling Interval):",
-        "Window Glass Opacity:",
-        "Anti-Dominance Max Box Share (§6):",
+        tr(
+            lang,
+            "Update Cadence (Polling Interval):",
+            "刷新频率（轮询间隔）：",
+        ),
+        tr(lang, "Window Glass Opacity:", "窗口不透明度："),
+        tr(
+            lang,
+            "Anti-Dominance Max Box Share (§6):",
+            "防独占最大面积占比 (§6)：",
+        ),
     ];
 
     for index in 0..3u8 {
@@ -343,12 +359,36 @@ pub fn paint(app: &mut RamViewApp, surface: &Surface) {
     }
 
     let check_labels = [
-        "Always on Top (HUD Overlay)",
-        "Click-Through Mode (Pass clicks through overlay)",
-        "Lock Overlay Position (Prevent dragging)",
-        "Group Same-Name Process Instances",
-        "Show Windows System Processes",
-        "Start Automatically with Windows",
+        tr(
+            lang,
+            "Always on Top (HUD Overlay)",
+            "窗口置顶（HUD 悬浮）",
+        ),
+        tr(
+            lang,
+            "Click-Through Mode (Pass clicks through overlay)",
+            "点击穿透（鼠标点击穿透窗口）",
+        ),
+        tr(
+            lang,
+            "Lock Overlay Position (Prevent dragging)",
+            "锁定窗口位置（禁止拖动）",
+        ),
+        tr(
+            lang,
+            "Group Same-Name Process Instances",
+            "合并同名进程实例",
+        ),
+        tr(
+            lang,
+            "Show Windows System Processes",
+            "显示 Windows 系统进程",
+        ),
+        tr(
+            lang,
+            "Start Automatically with Windows",
+            "开机自动启动",
+        ),
     ];
     let check_values = [
         app.settings_form.always_on_top,
@@ -434,7 +474,7 @@ pub fn paint(app: &mut RamViewApp, surface: &Surface) {
         Some(over(CARD, WHITE, 0x35)),
     );
     surface.text(
-        "Enjoying RAM View?",
+        tr(lang, "Enjoying RAM View?", "喜欢 RAM View 吗？"),
         RECT {
             left: coffee.left + s(scale, 12.0),
             top: coffee.top + s(scale, 6.0),
@@ -446,7 +486,11 @@ pub fn paint(app: &mut RamViewApp, surface: &Surface) {
         TextOpts::left(false),
     );
     surface.text(
-        "Support development with a coffee",
+        tr(
+            lang,
+            "Support development with a coffee",
+            "请我喝杯咖啡，支持后续开发",
+        ),
         RECT {
             left: coffee.left + s(scale, 12.0),
             top: coffee.top + s(scale, 28.0),
@@ -458,7 +502,7 @@ pub fn paint(app: &mut RamViewApp, surface: &Surface) {
         TextOpts::left(false),
     );
 
-    let coffee_label = "Buy Me a Coffee";
+    let coffee_label = tr(lang, "Buy Me a Coffee", "请喝咖啡");
     let coffee_font = app.fonts.get(12.0, false);
     let button_width = surface.text_width(coffee_label, coffee_font) + s(scale, 20.0);
     let coffee_button = RECT {
@@ -514,7 +558,7 @@ pub fn paint(app: &mut RamViewApp, surface: &Surface) {
         Some(over(CARD, WHITE, 0x30)),
     );
     surface.text(
-        "Cancel",
+        tr(lang, "Cancel", "取消"),
         cancel,
         footer_font,
         TEXT_PRIMARY,
@@ -529,12 +573,57 @@ pub fn paint(app: &mut RamViewApp, surface: &Surface) {
         Some(ACCENT_LIGHT),
     );
     surface.text(
-        "Save Settings",
+        tr(lang, "Save Settings", "保存设置"),
         save,
         footer_font,
         WHITE,
         TextOpts::centered(false),
     );
+
+    // Language switch: applied immediately, persisted with Save.
+    let language_font = app.fonts.get(11.0, false);
+    let mut language_left = geo.footer.left;
+    let language_options = [
+        (Language::Chinese, "中文"),
+        (Language::English, "English"),
+    ];
+    for (index, (language, label)) in language_options.into_iter().enumerate() {
+        let chip_width = surface.text_width(label, language_font) + s(scale, 18.0);
+        let chip = RECT {
+            left: language_left,
+            top: geo.footer.top + s(scale, 2.0),
+            right: language_left + chip_width,
+            bottom: geo.footer.bottom - s(scale, 2.0),
+        };
+        let selected = app.settings_form.language == language;
+        let hovered = app.settings_hover.as_ref() == Some(&HitId::SettingsLanguage(index as u8));
+        surface.round_rect(
+            chip,
+            s(scale, 5.0),
+            Some(if selected {
+                ACCENT
+            } else {
+                over(CARD, WHITE, if hovered { 0x38 } else { 0x1F })
+            }),
+            Some(if selected {
+                ACCENT_LIGHT
+            } else {
+                over(CARD, WHITE, 0x30)
+            }),
+        );
+        surface.text(
+            label,
+            chip,
+            language_font,
+            if selected { WHITE } else { TEXT_PRIMARY },
+            TextOpts::centered(false),
+        );
+        app.settings_hits.push(HitRegion {
+            rect: chip,
+            id: HitId::SettingsLanguage(index as u8),
+        });
+        language_left += chip_width + s(scale, 6.0);
+    }
 
     app.settings_hits.push(HitRegion {
         rect: cancel,

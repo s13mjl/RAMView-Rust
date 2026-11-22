@@ -1,5 +1,6 @@
 use std::path::PathBuf;
 
+use ramview_core::i18n::Language;
 use ramview_core::models::AppSettings;
 
 /// Persists and loads user settings locally via JSON (§19, §20).
@@ -57,6 +58,19 @@ impl SettingsService {
 
         self.current_settings = AppSettings::default();
         self.current_settings.clone()
+    }
+
+    /// Reads just the persisted language so the first paint is already localized.
+    pub fn load_language(&self) -> Language {
+        if self.settings_path.is_file() {
+            if let Ok(json) = std::fs::read_to_string(&self.settings_path) {
+                if let Ok(loaded) = serde_json::from_str::<AppSettings>(&json) {
+                    return loaded.language;
+                }
+            }
+        }
+
+        Language::default()
     }
 
     /// Saves settings with the same indented PascalCase JSON System.Text.Json writes.

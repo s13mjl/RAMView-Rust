@@ -638,5 +638,8 @@ pub fn paint(app: &mut RamViewApp, surface: &Surface) {
     let _ = HUD;
 
     app.settings_max_scroll =
-        (coffee.bottom + s(scale, 4.0) - geo.body.bottom).max(0);
+        (coffee.bottom + app.settings_scroll + s(scale, 4.0) - geo.body.bottom).max(0);
+    if app.settings_scroll > app.settings_max_scroll {
+        app.settings_scroll = app.settings_max_scroll;
+    }
 }

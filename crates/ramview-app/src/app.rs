@@ -670,8 +670,13 @@ impl RamViewApp {
                         let _ = SetForegroundWindow(self.hwnd);
                     }
                     self.window_hidden = false;
+                } else if unsafe { IsIconic(self.hwnd).as_bool() } {
+                    unsafe {
+                        let _ = ShowWindow(self.hwnd, SW_RESTORE);
+                        let _ = SetForegroundWindow(self.hwnd);
+                    }
                 } else {
-                    self.hide_window(false);
+                    self.hide_window();
                 }
             }
             ShellEvent::ToggleCompact => {
@@ -696,7 +701,7 @@ impl RamViewApp {
         self.invalidate();
     }
 
-    fn hide_window(&mut self, balloon: bool) {
+    fn hide_window(&mut self) {
         unsafe {
             let _ = ShowWindow(self.hwnd, SW_HIDE);
         }
@@ -705,18 +710,6 @@ impl RamViewApp {
         self.tooltip_visible = false;
         self.search.focused = false;
         self.close_settings();
-        if balloon {
-            if let Some(shell) = &self.shell {
-                shell.show_balloon(
-                    "RAM View",
-                    tr(
-                        self.vm.language,
-                        "RAM View is running in the background. Access anytime from the system tray.",
-                        "RAM View 正在后台运行，可随时从系统托盘打开。",
-                    ),
-                );
-            }
-        }
     }
 
     fn resize_for_mode(&mut self) {
@@ -1037,7 +1030,9 @@ impl RamViewApp {
             }
             HitId::Settings => self.open_settings(),
             HitId::Coffee => window::open_url("https://buymeacoffee.com/ahmadhassan806"),
-            HitId::Minimize => self.hide_window(true),
+            HitId::Minimize => unsafe {
+                let _ = ShowWindow(self.hwnd, SW_MINIMIZE);
+            },
             HitId::Maximize => unsafe {
                 if IsZoomed(self.hwnd).as_bool() {
                     let _ = ShowWindow(self.hwnd, SW_RESTORE);
@@ -1045,7 +1040,7 @@ impl RamViewApp {
                     let _ = ShowWindow(self.hwnd, SW_MAXIMIZE);
                 }
             },
-            HitId::CloseWindow => self.hide_window(false),
+            HitId::CloseWindow => self.hide_window(),
             HitId::Chip(preset) => {
                 if self.vm.filter_preset != preset {
                     self.vm.filter_preset = preset.to_string();
@@ -1528,7 +1523,7 @@ impl RamViewApp {
             }
             WM_CLOSE => {
                 if !self.exiting {
-                    self.hide_window(false);
+                    self.hide_window();
                 }
                 Some(LRESULT(0))
             }

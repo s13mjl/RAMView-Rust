@@ -1741,7 +1741,7 @@ fn tooltip_lines(vm: &MainViewModel, id: &HitId, maximized: bool) -> Vec<Tooltip
             "Buy Me a Coffee / Support Developer",
             "请喝咖啡 / 支持开发者",
         ),
-        HitId::Minimize => tr(lang, "Minimize to System Tray", "最小化到系统托盘"),
+        HitId::Minimize => tr(lang, "Minimize to Taskbar", "最小化到任务栏"),
         HitId::Maximize => {
             if maximized {
                 tr(lang, "Restore Down", "还原窗口")

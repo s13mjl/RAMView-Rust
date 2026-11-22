@@ -795,7 +795,8 @@ impl RamViewApp {
             StartupManager::is_startup_enabled(),
             self.vm.language,
         );
-        self.settings_interval.text = self.settings_form.refresh_seconds.to_string();
+        self.settings_interval.text =
+            settings_window::format_seconds(self.settings_form.refresh_seconds);
         self.settings_interval.caret = self.settings_interval.text.len();
         self.settings_interval.anchor = None;
         self.settings_interval.focused = false;
@@ -901,29 +902,31 @@ impl RamViewApp {
         self.settings_interval.focused = false;
     }
 
-    /// Clamps the typed poll interval to 1-600 seconds and normalizes the text.
+    /// Clamps the typed poll interval to 0.1-600 seconds and normalizes the text.
     fn commit_interval(&mut self) {
         let value = self
             .settings_interval
             .text
-            .parse::<u32>()
+            .parse::<f64>()
+            .ok()
+            .map(|seconds| (seconds * 10.0).round() / 10.0)
             .unwrap_or(self.settings_form.refresh_seconds)
-            .clamp(1, 600);
+            .clamp(0.1, 600.0);
         self.settings_form.refresh_seconds = value;
-        self.settings_interval.text = value.to_string();
+        self.settings_interval.text = settings_window::format_seconds(value);
         self.settings_interval.caret = self.settings_interval.text.len();
         self.settings_interval.anchor = None;
     }
 
     /// Applies typed digits immediately, capping the value at 600 seconds.
     fn interval_changed(&mut self) {
-        if let Ok(value) = self.settings_interval.text.parse::<u32>() {
-            if value > 600 {
+        if let Ok(value) = self.settings_interval.text.parse::<f64>() {
+            if value > 600.0 {
                 self.settings_interval.text = "600".to_string();
                 self.settings_interval.caret = 3;
                 self.settings_interval.anchor = None;
             }
-            self.settings_form.refresh_seconds = value.clamp(1, 600);
+            self.settings_form.refresh_seconds = value.clamp(0.1, 600.0);
         }
     }
 
@@ -972,7 +975,8 @@ impl RamViewApp {
         let form = self.settings_form.clone();
         let mut settings = self.settings.current_settings().clone();
 
-        settings.refresh_interval_ms = (form.refresh_seconds.clamp(1, 600) * 1000) as i32;
+        settings.refresh_interval_ms =
+            (form.refresh_seconds.clamp(0.1, 600.0) * 1000.0).round() as i32;
         settings.window_opacity = form.window_opacity;
         settings.anti_dominance_max_area_share = form.anti_dominance;
         settings.always_on_top = form.always_on_top;
@@ -1616,10 +1620,13 @@ impl RamViewApp {
             WM_CHAR => {
                 if self.settings_interval.focused {
                     if let Some(character) = char::from_u32(wparam.0 as u32) {
-                        if character.is_ascii_digit() {
+                        let acceptable = character.is_ascii_digit()
+                            || (character == '.'
+                                && !self.settings_interval.text.contains('.'));
+                        if acceptable {
                             let replaces_selection =
                                 self.settings_interval.selection().is_some();
-                            if replaces_selection || self.settings_interval.text.len() < 3 {
+                            if replaces_selection || self.settings_interval.text.len() < 6 {
                                 self.settings_interval.insert(&character.to_string());
                                 self.interval_changed();
                             }
@@ -1659,8 +1666,9 @@ impl RamViewApp {
                             }
                         }
                         VK_ESCAPE => {
-                            self.settings_interval.text =
-                                self.settings_form.refresh_seconds.to_string();
+                            self.settings_interval.text = settings_window::format_seconds(
+                                self.settings_form.refresh_seconds,
+                            );
                             self.settings_interval.caret = self.settings_interval.text.len();
                             self.settings_interval.anchor = None;
                             self.settings_interval.focused = false;

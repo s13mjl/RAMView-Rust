@@ -14,7 +14,7 @@ const LABEL: Rgb = Rgb::new(0xE2, 0xE8, 0xF0);
 
 #[derive(Clone)]
 pub struct SettingsForm {
-    pub refresh_seconds: u32,
+    pub refresh_seconds: f64,
     pub window_opacity: f64,
     pub anti_dominance: f64,
     pub always_on_top: bool,
@@ -34,8 +34,7 @@ impl SettingsForm {
     ) -> Self {
         Self {
             refresh_seconds: (settings.refresh_interval_ms as f64 / 1000.0)
-                .round()
-                .clamp(1.0, 600.0) as u32,
+                .clamp(0.1, 600.0),
             window_opacity: settings.window_opacity,
             anti_dominance: settings.anti_dominance_max_area_share,
             always_on_top: settings.always_on_top,
@@ -57,6 +56,16 @@ struct Geometry {
 
 fn s(scale: f32, dip: f32) -> i32 {
     (dip * scale).round() as i32
+}
+
+/// Renders a seconds value with at most one decimal (0.1s granularity).
+pub fn format_seconds(value: f64) -> String {
+    let tenths = (value * 10.0).round() / 10.0;
+    if (tenths - tenths.round()).abs() < 1e-9 {
+        format!("{:.0}", tenths)
+    } else {
+        format!("{:.1}", tenths)
+    }
 }
 
 fn geometry(scale: f32, width: i32, height: i32, scroll: i32) -> Geometry {
@@ -337,7 +346,7 @@ pub fn paint(app: &mut RamViewApp, surface: &Surface) {
             }
 
             surface.text(
-                tr(lang, "seconds (1 - 600)", "秒（1 - 600）"),
+                tr(lang, "seconds (0.1 - 600)", "秒（0.1 - 600）"),
                 RECT {
                     left: field.right + s(scale, 8.0),
                     top: field.top,

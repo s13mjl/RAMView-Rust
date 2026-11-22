@@ -84,7 +84,7 @@ impl PollWorker {
                     .lock()
                     .map(|config| config.settings.refresh_interval_ms)
                     .unwrap_or(refresh_interval_ms)
-                    .clamp(250, 600_000);
+                    .clamp(100, 600_000);
                 next_poll = Instant::now() + Duration::from_millis(refresh_ms as u64);
             }
         });

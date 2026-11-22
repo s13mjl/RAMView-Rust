@@ -14,7 +14,7 @@ const LABEL: Rgb = Rgb::new(0xE2, 0xE8, 0xF0);
 
 #[derive(Clone)]
 pub struct SettingsForm {
-    pub refresh_interval_ms: f64,
+    pub refresh_seconds: u32,
     pub window_opacity: f64,
     pub anti_dominance: f64,
     pub always_on_top: bool,
@@ -33,7 +33,9 @@ impl SettingsForm {
         language: Language,
     ) -> Self {
         Self {
-            refresh_interval_ms: settings.refresh_interval_ms as f64,
+            refresh_seconds: (settings.refresh_interval_ms as f64 / 1000.0)
+                .round()
+                .clamp(1.0, 600.0) as u32,
             window_opacity: settings.window_opacity,
             anti_dominance: settings.anti_dominance_max_area_share,
             always_on_top: settings.always_on_top,
@@ -100,6 +102,15 @@ fn slider_label_rect(scale: f32, body: &RECT, content_top: i32, index: u8) -> RE
     }
 }
 
+fn interval_rect(scale: f32, body: &RECT, content_top: i32) -> RECT {
+    RECT {
+        left: body.left,
+        top: content_top + s(scale, 22.0),
+        right: body.left + s(scale, 96.0),
+        bottom: content_top + s(scale, 46.0),
+    }
+}
+
 fn checkbox_rect(scale: f32, body: &RECT, content_top: i32, index: u8) -> RECT {
     let base = content_top + s(scale, 54.0) * 3 + s(scale, 4.0);
     let row_top = base + s(scale, 26.0) * index as i32;
@@ -137,12 +148,6 @@ fn clip_to(rect: RECT, bounds: RECT) -> Option<RECT> {
 
 fn slider_values(index: u8, form: &SettingsForm) -> (f64, f64, f64, f64) {
     match index {
-        0 => (
-            form.refresh_interval_ms,
-            250.0,
-            3000.0,
-            250.0,
-        ),
         1 => (form.window_opacity, 0.30, 1.0, 0.05),
         _ => (form.anti_dominance, 0.30, 0.85, 0.05),
     }
@@ -164,7 +169,6 @@ pub fn set_slider_from_x(app: &mut RamViewApp, index: u8, x: i32) {
     let value = snapped.clamp(minimum, maximum);
 
     match index {
-        0 => app.settings_form.refresh_interval_ms = value,
         1 => app.settings_form.window_opacity = value,
         _ => app.settings_form.anti_dominance = value,
     }
@@ -267,11 +271,7 @@ pub fn paint(app: &mut RamViewApp, surface: &Surface) {
     let label_font = app.fonts.get(12.0, true);
     let value_font = app.fonts.get(11.0, false);
     let slider_labels = [
-        tr(
-            lang,
-            "Update Cadence (Polling Interval):",
-            "刷新频率（轮询间隔）：",
-        ),
+        tr(lang, "Refresh Interval (seconds):", "刷新频率（秒）："),
         tr(lang, "Window Glass Opacity:", "窗口不透明度："),
         tr(
             lang,
@@ -289,6 +289,74 @@ pub fn paint(app: &mut RamViewApp, surface: &Surface) {
             LABEL,
             TextOpts::left(false),
         );
+
+        // Row 0 is a typed numeric field: poll interval in whole seconds.
+        if index == 0 {
+            let field = interval_rect(scale, &geo.body, geo.content_top);
+            let focused = app.settings_interval.focused;
+            surface.round_rect(
+                field,
+                s(scale, 6.0),
+                Some(over(CARD, WHITE, 0x18)),
+                Some(if focused {
+                    ACCENT
+                } else {
+                    over(CARD, WHITE, 0x35)
+                }),
+            );
+
+            let field_font = app.fonts.get(12.0, false);
+            let text_left = field.left + s(scale, 9.0);
+            let interval_text = app.settings_interval.text.clone();
+            let caret = app.settings_interval.caret.min(interval_text.len());
+            surface.text(
+                &interval_text,
+                RECT {
+                    left: text_left,
+                    top: field.top,
+                    right: field.right - s(scale, 8.0),
+                    bottom: field.bottom,
+                },
+                field_font,
+                WHITE,
+                TextOpts::left(false),
+            );
+
+            if focused && app.caret_phase {
+                let caret_x =
+                    text_left + surface.text_width(&interval_text[..caret], field_font);
+                surface.fill(
+                    RECT {
+                        left: caret_x,
+                        top: field.top + s(scale, 5.0),
+                        right: caret_x + s(scale, 1.0).max(1),
+                        bottom: field.bottom - s(scale, 5.0),
+                    },
+                    WHITE,
+                );
+            }
+
+            surface.text(
+                tr(lang, "seconds (1 - 600)", "秒（1 - 600）"),
+                RECT {
+                    left: field.right + s(scale, 8.0),
+                    top: field.top,
+                    right: geo.body.right,
+                    bottom: field.bottom,
+                },
+                value_font,
+                TEXT_MUTED,
+                TextOpts::left(false),
+            );
+
+            if let Some(clamped) = clip_to(field, geo.body) {
+                app.settings_hits.push(HitRegion {
+                    rect: clamped,
+                    id: HitId::SettingsInterval,
+                });
+            }
+            continue;
+        }
 
         let (value, minimum, maximum, _) = slider_values(index, &app.settings_form);
         let fraction = ((value - minimum) / (maximum - minimum)).clamp(0.0, 1.0) as f32;
@@ -327,10 +395,7 @@ pub fn paint(app: &mut RamViewApp, surface: &Surface) {
             ACCENT_LIGHT,
         );
 
-        let display = match index {
-            0 => format!("{:.0} ms", value),
-            _ => format!("{:.0}%", value * 100.0),
-        };
+        let display = format!("{:.0}%", value * 100.0);
         surface.text(
             &display,
             RECT {

@@ -113,6 +113,7 @@ pub struct RamViewApp {
     pub settings_scroll: i32,
     pub settings_max_scroll: i32,
     pub settings_form: SettingsForm,
+    pub settings_interval: SearchField,
     settings_language_backup: Language,
 
     terminate_tx: mpsc::Sender<TerminateResult>,
@@ -168,6 +169,7 @@ impl RamViewApp {
             settings_drag: None,
             settings_scroll: 0,
             settings_max_scroll: 0,
+            settings_interval: SearchField::default(),
             settings_language_backup: language,
             terminate_tx,
             terminate_rx,
@@ -793,6 +795,10 @@ impl RamViewApp {
             StartupManager::is_startup_enabled(),
             self.vm.language,
         );
+        self.settings_interval.text = self.settings_form.refresh_seconds.to_string();
+        self.settings_interval.caret = self.settings_interval.text.len();
+        self.settings_interval.anchor = None;
+        self.settings_interval.focused = false;
         self.settings_scroll = 0;
         self.settings_surface = None;
 
@@ -892,6 +898,33 @@ impl RamViewApp {
         }
         self.settings_drag = None;
         self.settings_pressed = None;
+        self.settings_interval.focused = false;
+    }
+
+    /// Clamps the typed poll interval to 1-600 seconds and normalizes the text.
+    fn commit_interval(&mut self) {
+        let value = self
+            .settings_interval
+            .text
+            .parse::<u32>()
+            .unwrap_or(self.settings_form.refresh_seconds)
+            .clamp(1, 600);
+        self.settings_form.refresh_seconds = value;
+        self.settings_interval.text = value.to_string();
+        self.settings_interval.caret = self.settings_interval.text.len();
+        self.settings_interval.anchor = None;
+    }
+
+    /// Applies typed digits immediately, capping the value at 600 seconds.
+    fn interval_changed(&mut self) {
+        if let Ok(value) = self.settings_interval.text.parse::<u32>() {
+            if value > 600 {
+                self.settings_interval.text = "600".to_string();
+                self.settings_interval.caret = 3;
+                self.settings_interval.anchor = None;
+            }
+            self.settings_form.refresh_seconds = value.clamp(1, 600);
+        }
     }
 
     /// Applies a UI language immediately: status text, tray menu, and a repaint.
@@ -935,10 +968,11 @@ impl RamViewApp {
     }
 
     fn save_settings(&mut self) {
+        self.commit_interval();
         let form = self.settings_form.clone();
         let mut settings = self.settings.current_settings().clone();
 
-        settings.refresh_interval_ms = form.refresh_interval_ms.round() as i32;
+        settings.refresh_interval_ms = (form.refresh_seconds.clamp(1, 600) * 1000) as i32;
         settings.window_opacity = form.window_opacity;
         settings.anti_dominance_max_area_share = form.anti_dominance;
         settings.always_on_top = form.always_on_top;
@@ -1355,11 +1389,16 @@ impl RamViewApp {
                                 }
                             }
                         }
-                        if self.search.focused {
+                        if self.search.focused || self.settings_interval.focused {
                             let phase = ((self.now() / 0.53) as i64) & 1 == 0;
                             if phase != self.caret_phase {
                                 self.caret_phase = phase;
                                 repaint = true;
+                                if self.settings_interval.focused
+                                    && !self.settings_hwnd.is_invalid()
+                                {
+                                    let _ = InvalidateRect(self.settings_hwnd, None, false);
+                                }
                             }
                         }
                         if repaint {
@@ -1536,10 +1575,24 @@ impl RamViewApp {
                 let x = loword(lparam.0) as i16 as i32;
                 let y = hiword(lparam.0) as i16 as i32;
                 let hit = hit_test(&self.settings_hits, x, y);
-                if let Some(HitId::SettingsSlider(index)) = hit {
-                    self.settings_drag = Some(index);
-                    let _ = SetCapture(hwnd);
-                    self.settings_set_slider(index, x);
+                let over_interval = hit
+                    .as_ref()
+                    .map_or(false, |id| matches!(id, HitId::SettingsInterval));
+                if over_interval {
+                    self.settings_interval.focused = true;
+                    self.settings_interval.anchor = None;
+                    self.settings_interval.caret = self.settings_interval.text.len();
+                    let _ = SetFocus(hwnd);
+                } else {
+                    if self.settings_interval.focused {
+                        self.commit_interval();
+                        self.settings_interval.focused = false;
+                    }
+                    if let Some(HitId::SettingsSlider(index)) = hit {
+                        self.settings_drag = Some(index);
+                        let _ = SetCapture(hwnd);
+                        self.settings_set_slider(index, x);
+                    }
                 }
                 self.settings_pressed = hit;
                 let _ = InvalidateRect(hwnd, None, false);
@@ -1559,6 +1612,73 @@ impl RamViewApp {
                 }
                 let _ = InvalidateRect(hwnd, None, false);
                 Some(LRESULT(0))
+            }
+            WM_CHAR => {
+                if self.settings_interval.focused {
+                    if let Some(character) = char::from_u32(wparam.0 as u32) {
+                        if character.is_ascii_digit() {
+                            let replaces_selection =
+                                self.settings_interval.selection().is_some();
+                            if replaces_selection || self.settings_interval.text.len() < 3 {
+                                self.settings_interval.insert(&character.to_string());
+                                self.interval_changed();
+                            }
+                        }
+                    }
+                    let _ = InvalidateRect(hwnd, None, false);
+                    return Some(LRESULT(0));
+                }
+                None
+            }
+            WM_KEYDOWN => {
+                if self.settings_interval.focused {
+                    let key = wparam.0 as u32;
+                    let shift = (GetKeyState(VK_SHIFT) as u16 & 0x8000) != 0;
+                    let control = (GetKeyState(VK_CONTROL) as u16 & 0x8000) != 0;
+                    let mut changed = false;
+
+                    match key {
+                        VK_BACK => changed = self.settings_interval.backspace(),
+                        VK_DELETE => changed = self.settings_interval.delete_forward(),
+                        VK_LEFT => self.settings_interval.move_caret(false, shift),
+                        VK_RIGHT => self.settings_interval.move_caret(true, shift),
+                        VK_HOME => self.settings_interval.home(shift),
+                        VK_END => self.settings_interval.end(shift),
+                        KEY_A if control => self.settings_interval.select_all(),
+                        KEY_V if control => {
+                            if let Some(text) = ramview_platform::clipboard::get_text(hwnd) {
+                                let digits: String = text
+                                    .chars()
+                                    .filter(|character| character.is_ascii_digit())
+                                    .take(3)
+                                    .collect();
+                                if !digits.is_empty() {
+                                    self.settings_interval.insert(&digits);
+                                    changed = true;
+                                }
+                            }
+                        }
+                        VK_ESCAPE => {
+                            self.settings_interval.text =
+                                self.settings_form.refresh_seconds.to_string();
+                            self.settings_interval.caret = self.settings_interval.text.len();
+                            self.settings_interval.anchor = None;
+                            self.settings_interval.focused = false;
+                        }
+                        VK_RETURN => {
+                            self.commit_interval();
+                            self.settings_interval.focused = false;
+                        }
+                        _ => {}
+                    }
+
+                    if changed {
+                        self.interval_changed();
+                    }
+                    let _ = InvalidateRect(hwnd, None, false);
+                    return Some(LRESULT(0));
+                }
+                None
             }
             WM_MOUSEWHEEL => {
                 let delta = (wparam.0 >> 16) as i16 as i32;

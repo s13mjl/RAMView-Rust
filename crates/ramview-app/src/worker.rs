@@ -45,9 +45,7 @@ impl PollWorker {
         let (trigger_tx, trigger_rx) = channel::<PollConfig>();
         let (result_tx, result_rx) = channel::<Polled>();
 
-        let interval = Duration::from_millis(refresh_interval_ms.max(250) as u64);
         let shared_config = Arc::new(Mutex::new(config));
-
         let thread_config = shared_config.clone();
         let handle = std::thread::spawn(move || {
             let mut next_poll = Instant::now() + Duration::from_millis(150);
@@ -80,7 +78,14 @@ impl PollWorker {
                     break;
                 }
 
-                next_poll = Instant::now() + interval;
+                // The cadence comes from the latest saved settings so a changed
+                // refresh interval applies without restarting the app.
+                let refresh_ms = thread_config
+                    .lock()
+                    .map(|config| config.settings.refresh_interval_ms)
+                    .unwrap_or(refresh_interval_ms)
+                    .clamp(250, 600_000);
+                next_poll = Instant::now() + Duration::from_millis(refresh_ms as u64);
             }
         });
 

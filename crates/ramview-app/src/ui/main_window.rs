@@ -852,6 +852,7 @@ fn paint_treemap(ctx: &mut PaintCtx, canvas: RECT) {
             entry.opacity,
             hovered,
             labels,
+            vm.is_grouped,
         );
         surface.restore(saved_box);
 
@@ -861,6 +862,7 @@ fn paint_treemap(ctx: &mut PaintCtx, canvas: RECT) {
     surface.restore(saved);
 }
 
+#[allow(clippy::too_many_arguments)]
 fn paint_treemap_box(
     surface: &Surface,
     fonts: &mut FontCache,
@@ -871,6 +873,7 @@ fn paint_treemap_box(
     opacity: f32,
     hovered: bool,
     labels: bool,
+    grouped: bool,
 ) {
     let s = |dip: f32| scale_px(scale, dip);
     let factor = opacity.clamp(0.0, 1.0);
@@ -901,10 +904,21 @@ fn paint_treemap_box(
     }
 
     let process = &item.process;
-    let compact = item.height < 36.0;
-    let name_font = fonts.get(if compact { 10.0 } else { 11.0 }, true);
+    let width = inner.right - inner.left;
+    let height = inner.bottom - inner.top;
 
-    let icon_size = s(14.0);
+    // Boxes are sized by memory share, so the least greedy processes end up
+    // with very little room. Instead of squeezing every field into whatever is
+    // left, fill each box strictly by priority and only add the next level once
+    // the higher ones fit:
+    //   1. icon -> 2. instance badge -> 3. name -> 4. share -> 5. size.
+
+    // 1) Icon: shrinks a little before it disappears so tiny boxes stay
+    // identifiable, and never gets rendered below a legible size.
+    let icon_size = s(14.0).min(width).min(height);
+    if icon_size < s(9.0) {
+        return;
+    }
     let icon_rect = RECT {
         left: inner.left,
         top: inner.top,
@@ -918,40 +932,50 @@ fn paint_treemap_box(
         icon_rect,
         text_alpha,
     );
-
     let text_left = inner.left + if has_icon { icon_size + s(4.0) } else { 0 };
+    let used_by_icon = text_left - inner.left;
 
-    let badge = if process.instance_count > 1 {
+    // 2) Instance badge: only meaningful while grouping is on, and never for a
+    // lone instance (a group of one is just the process itself).
+    let badge_font = fonts.get(9.0, true);
+    let badge = if grouped && process.instance_count > 1 {
         Some(format!("×{}", process.instance_count))
     } else {
         None
     };
-    let badge_font = fonts.get(9.0, true);
     let badge_width = badge
         .as_ref()
         .map(|text| surface.text_width(text, badge_font) + s(6.0))
         .unwrap_or(0);
+    let show_badge = badge.is_some() && width >= used_by_icon + badge_width + s(2.0);
 
-    let name_rect = RECT {
-        left: text_left,
-        top: inner.top,
-        right: inner.right - if badge.is_some() { badge_width + s(2.0) } else { 0 },
-        bottom: inner.top + icon_size,
-    };
-    surface.text(
-        &process.process_name,
-        name_rect,
-        name_font,
-        over(fill, TEXT_PRIMARY, text_alpha),
-        TextOpts::left(true),
-    );
+    // 3) Name: fills the remaining width of the icon row, ellipsized when the
+    // process name is longer than the box.
+    let name_font = fonts.get(if height < s(30.0) { 10.0 } else { 11.0 }, true);
+    let name_right = inner.right - if show_badge { badge_width + s(2.0) } else { 0 };
+    if name_right - text_left >= s(12.0) {
+        surface.text(
+            &process.process_name,
+            RECT {
+                left: text_left,
+                top: inner.top,
+                right: name_right,
+                bottom: inner.top + icon_size,
+            },
+            name_font,
+            over(fill, TEXT_PRIMARY, text_alpha),
+            TextOpts::left(true),
+        );
+    }
 
-    if let Some(badge) = badge {
+    if show_badge {
+        let badge = badge.unwrap_or_default();
+        let badge_height = s(13.0).min(height);
         let badge_rect = RECT {
             left: inner.right - badge_width,
             top: inner.top,
             right: inner.right,
-            bottom: inner.top + s(13.0),
+            bottom: inner.top + badge_height,
         };
         surface.round_rect(
             badge_rect,
@@ -968,38 +992,63 @@ fn paint_treemap_box(
         );
     }
 
-    if compact {
-        return;
+    // 4) Tracked share and 5) absolute size need extra rows below the icon row.
+    // The share ranks above the byte count, so a box tall enough for exactly
+    // one extra row keeps the share instead of the size.
+    let details_top = inner.top + icon_size + s(2.0);
+    let share_row_height = s(15.0);
+    let size_row_height = s(16.0);
+
+    let share_text = process.formatted_percentage();
+    let share_font = fonts.get(10.0, false);
+    let share_fits = details_top + share_row_height <= inner.bottom
+        && surface.text_width(&share_text, share_font) <= width;
+
+    let size_text = process.formatted_memory();
+    let size_font = fonts.get(13.0, true);
+    let size_fits = share_fits
+        && details_top + share_row_height + size_row_height <= inner.bottom
+        && surface.text_width(&size_text, size_font) <= width;
+
+    if size_fits {
+        surface.text(
+            &size_text,
+            RECT {
+                left: inner.left,
+                top: details_top,
+                right: inner.right,
+                bottom: details_top + size_row_height,
+            },
+            size_font,
+            over(fill, TEXT_PRIMARY, text_alpha),
+            TextOpts::left(true),
+        );
+        surface.text(
+            &share_text,
+            RECT {
+                left: inner.left,
+                top: details_top + size_row_height,
+                right: inner.right,
+                bottom: details_top + size_row_height + share_row_height,
+            },
+            share_font,
+            over(fill, TEXT_MUTED, text_alpha),
+            TextOpts::left(true),
+        );
+    } else if share_fits {
+        surface.text(
+            &share_text,
+            RECT {
+                left: inner.left,
+                top: details_top,
+                right: inner.right,
+                bottom: details_top + share_row_height,
+            },
+            share_font,
+            over(fill, TEXT_MUTED, text_alpha),
+            TextOpts::left(true),
+        );
     }
-
-    let ram_font = fonts.get(13.0, true);
-    let ram_row = RECT {
-        left: inner.left,
-        top: inner.top + icon_size + s(2.0),
-        right: inner.right,
-        bottom: inner.top + icon_size + s(2.0) + s(16.0),
-    };
-    surface.text(
-        &process.formatted_memory(),
-        ram_row,
-        ram_font,
-        over(fill, TEXT_PRIMARY, text_alpha),
-        TextOpts::left(true),
-    );
-
-    let percentage_font = fonts.get(10.0, false);
-    surface.text(
-        &process.formatted_percentage(),
-        RECT {
-            left: inner.left,
-            top: ram_row.bottom,
-            right: inner.right,
-            bottom: ram_row.bottom + s(15.0),
-        },
-        percentage_font,
-        over(fill, TEXT_MUTED, text_alpha),
-        TextOpts::left(true),
-    );
 }
 
 fn icon_key(process: &ProcessMemoryInfo) -> String {

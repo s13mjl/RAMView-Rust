@@ -22,8 +22,8 @@ use windows::Win32::Graphics::Dwm::{
     DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND,
 };
 use windows::Win32::Graphics::Gdi::{
-    BeginPaint, ClientToScreen, CreateRoundRectRgn, EndPaint, InvalidateRect, SetWindowRgn,
-    UpdateWindow, HRGN, PAINTSTRUCT,
+    BeginPaint, ClientToScreen, CreateRoundRectRgn, EndPaint, InvalidateRect, ScreenToClient,
+    SetWindowRgn, UpdateWindow, HRGN, PAINTSTRUCT,
 };
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::HiDpi::{
@@ -1361,8 +1361,12 @@ impl RamViewApp {
             WM_SETCURSOR => {
                 let hit_code = loword(lparam.0);
                 if hit_code == HTCLIENT as u16 {
-                    let interactive = self.hover.is_some();
-                    let cursor = if interactive {
+                    let over_search = cursor_client_point(hwnd)
+                        .zip(self.search.box_rect)
+                        .map_or(false, |(point, rect)| contains(&rect, point.x, point.y));
+                    let cursor = if over_search {
+                        text_field_cursor()
+                    } else if self.hover.is_some() {
                         LoadCursorW(None, IDC_HAND).unwrap_or_default()
                     } else {
                         LoadCursorW(None, IDC_ARROW).unwrap_or_default()
@@ -1693,8 +1697,17 @@ impl RamViewApp {
             WM_SETCURSOR => {
                 let hit_code = loword(lparam.0);
                 if hit_code == HTCLIENT as u16 {
-                    let interactive = self.settings_hover.is_some();
-                    let cursor = if interactive {
+                    let over_field = cursor_client_point(hwnd)
+                        .map(|point| {
+                            matches!(
+                                hit_test(&self.settings_hits, point.x, point.y),
+                                Some(HitId::SettingsInterval)
+                            )
+                        })
+                        .unwrap_or(false);
+                    let cursor = if over_field {
+                        text_field_cursor()
+                    } else if self.settings_hover.is_some() {
                         LoadCursorW(None, IDC_HAND).unwrap_or_default()
                     } else {
                         LoadCursorW(None, IDC_ARROW).unwrap_or_default()
@@ -1796,6 +1809,23 @@ fn loword(value: isize) -> u16 {
 
 fn hiword(value: isize) -> u16 {
     ((value as u32 >> 16) & 0xFFFF) as u16
+}
+
+/// Live pointer position in `hwnd`'s client coordinates. WM_SETCURSOR arrives
+/// before WM_MOUSEMOVE, so the cached `self.cursor` can still point at the spot
+/// the pointer just left.
+fn cursor_client_point(hwnd: HWND) -> Option<POINT> {
+    unsafe {
+        let mut point = POINT::default();
+        GetCursorPos(&mut point).ok()?;
+        let _ = ScreenToClient(hwnd, &mut point);
+        Some(point)
+    }
+}
+
+/// Text fields show an I-beam; buttons and links keep the hand.
+fn text_field_cursor() -> HCURSOR {
+    unsafe { LoadCursorW(None, IDC_IBEAM).unwrap_or_default() }
 }
 
 unsafe extern "system" fn main_wndproc(

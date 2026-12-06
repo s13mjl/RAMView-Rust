@@ -949,11 +949,13 @@ fn paint_treemap_box(
         .unwrap_or(0);
     let show_badge = badge.is_some() && width >= used_by_icon + badge_width + s(2.0);
 
-    // 3) Name: fills the remaining width of the icon row, ellipsized when the
-    // process name is longer than the box.
+    // 3) Name: fills the remaining width of the icon row. A truncated "chrome..."
+    // tells the user nothing inside a sliver of a box, so the name is shown
+    // whole or not at all.
     let name_font = fonts.get(if height < s(30.0) { 10.0 } else { 11.0 }, true);
     let name_right = inner.right - if show_badge { badge_width + s(2.0) } else { 0 };
-    if name_right - text_left >= s(12.0) {
+    let name_width = surface.text_width(&process.process_name, name_font);
+    if name_width <= name_right - text_left {
         surface.text(
             &process.process_name,
             RECT {
@@ -964,7 +966,7 @@ fn paint_treemap_box(
             },
             name_font,
             over(fill, TEXT_PRIMARY, text_alpha),
-            TextOpts::left(true),
+            TextOpts::left(false),
         );
     }
 

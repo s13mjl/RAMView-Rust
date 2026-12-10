@@ -1,8 +1,8 @@
 1 ICON "../../assets/ramview.ico"
 
 1 VERSIONINFO
-FILEVERSION 1,0,0,0
-PRODUCTVERSION 1,0,0,0
+FILEVERSION 1,1,0,0
+PRODUCTVERSION 1,1,0,0
 FILEOS 0x40004
 FILETYPE 0x1
 BEGIN
@@ -12,11 +12,11 @@ BEGIN
     BEGIN
       VALUE "CompanyName", "s13mjl"
       VALUE "FileDescription", "RAMView - Real-Time Treemap RAM Visualizer"
-      VALUE "FileVersion", "1.0.0"
+      VALUE "FileVersion", "1.1.0"
       VALUE "LegalCopyright", "MIT License"
       VALUE "OriginalFilename", "RAMView.exe"
       VALUE "ProductName", "RAMView"
-      VALUE "ProductVersion", "1.0.0"
+      VALUE "ProductVersion", "1.1.0"
     END
   END
   BLOCK "VarFileInfo"

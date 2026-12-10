@@ -82,6 +82,22 @@ pub const AMBER: Rgb = Rgb::new(0xD9, 0x77, 0x06);
 pub const AMBER_BORDER: Rgb = Rgb::new(0xF5, 0x9E, 0x0B);
 pub const GREEN: Rgb = Rgb::new(0x10, 0xB9, 0x81);
 
+/// Characters that font linking renders with a CJK face (whose ideographic box
+/// sits differently in the line cell than Latin ones).
+pub fn is_cjk(c: char) -> bool {
+    matches!(
+        c as u32,
+        0x1100..=0x11FF     // Hangul Jamo
+        | 0x2E80..=0x2EFF   // CJK radicals
+        | 0x3000..=0x30FF   // CJK punctuation, Hiragana, Katakana
+        | 0x3400..=0x4DBF   // unified ideographs extension A
+        | 0x4E00..=0x9FFF   // unified ideographs
+        | 0xF900..=0xFAFF   // compatibility ideographs
+        | 0xFF00..=0xFFEF   // fullwidth forms
+        | 0x20000..=0x3FFFF // extensions B and beyond
+    )
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum HAlign {
     Left,
@@ -152,6 +168,9 @@ fn ensure_gdiplus() {
 #[derive(Clone, Copy)]
 pub struct Font {
     pub hfont: HFONT,
+    /// Pixel em size the face was created with; also keys the ink cache.
+    pub px: i32,
+    pub bold: bool,
 }
 
 /// Saved GDI + GDI+ state for clipped painting.
@@ -174,6 +193,10 @@ pub struct Surface {
     bits: *mut c_void,
     brushes: RefCell<HashMap<u32, *mut GpSolidFill>>,
     pens: RefCell<HashMap<(u32, u32, u8), *mut GpPen>>,
+    /// (font px, bold, box height) -> text -> ink centre vs. line cell top.
+    ink: RefCell<HashMap<(i32, bool, i32), HashMap<String, i32>>>,
+    /// (font px, bold) -> line cell height.
+    cells: RefCell<HashMap<(i32, bool), i32>>,
 }
 
 impl Surface {
@@ -231,6 +254,8 @@ impl Surface {
                 bits,
                 brushes: RefCell::new(HashMap::new()),
                 pens: RefCell::new(HashMap::new()),
+                ink: RefCell::new(HashMap::new()),
+                cells: RefCell::new(HashMap::new()),
             })
         }
     }
@@ -453,6 +478,22 @@ impl Surface {
         if text.is_empty() {
             return;
         }
+        let mut rect = rect;
+        // Centre the glyphs, not the line cell: CJK labels otherwise ride high.
+        if opts.vcenter && !opts.wrap {
+            let nudge = self.ink_centre_nudge(text, font, rect);
+            rect.top += nudge;
+            rect.bottom += nudge;
+        }
+        self.text_raw(text, rect, font, color, opts);
+    }
+
+    /// Draws text exactly where GDI puts it, with no optical correction. Used by
+    /// `text` after the nudge and by the ink measurement itself.
+    fn text_raw(&self, text: &str, rect: RECT, font: Font, color: Rgb, opts: TextOpts) {
+        if text.is_empty() {
+            return;
+        }
 
         let mut flags = DT_NOPREFIX.0;
         match opts.halign {
@@ -576,6 +617,127 @@ impl Surface {
             .map(|image| image.save(path).is_ok())
             .unwrap_or(false)
     }
+
+    /// Vertical extremes of anything drawn over the cleared background.
+    fn ink_rows(&self) -> Option<(i32, i32)> {
+        unsafe {
+            let _ = windows::Win32::Graphics::Gdi::GdiFlush();
+        }
+        let count = (self.width * self.height) as usize;
+        let bgra = unsafe { std::slice::from_raw_parts(self.bits as *const u8, count * 4) };
+        let mut top = i32::MAX;
+        let mut bottom = i32::MIN;
+        for y in 0..self.height {
+            for x in 0..self.width {
+                let base = ((y * self.width + x) * 4) as usize;
+                let sum = bgra[base] as i32 + bgra[base + 1] as i32 + bgra[base + 2] as i32;
+                if sum > 120 {
+                    top = top.min(y);
+                    bottom = bottom.max(y);
+                }
+            }
+        }
+        (top <= bottom).then_some((top, bottom))
+    }
+
+    /// Where `DT_VCENTER` puts the ink of `text` in a `height`-tall box, relative
+    /// to the top of the line cell. Negative means the ink sits above the cell
+    /// centre.
+    ///
+    /// GDI centres the font's line cell, not the glyphs, and the CJK face that
+    /// font linking falls back to puts its ideographic box well above the Latin
+    /// cap box. Measuring the real pixels keeps Chinese labels optically centred
+    /// at every size instead of drifting high. The probe uses the caller's box
+    /// height so the glyphs land on the same sub-pixel phase as the real draw.
+    fn ink_centre_rel(&self, text: &str, font: Font, height: i32) -> Option<i32> {
+        let key = (font.px, font.bold, height);
+        if let Some(cached) = self
+            .ink
+            .borrow()
+            .get(&key)
+            .and_then(|per_font| per_font.get(text))
+        {
+            return Some(*cached);
+        }
+
+        if text.trim().is_empty() {
+            return None;
+        }
+
+        let width = self.text_width(text, font) + 8;
+        let cell = self.cell_height(font);
+        let probe_height = height.max(cell);
+        if width > 2048 || probe_height > 96 {
+            return None;
+        }
+        // Scratch surface: one draw per (font, string, height), then cached.
+        let top = 24;
+        let scratch = Surface::new(width, top + probe_height + 8)?;
+        scratch.clear(HUD);
+        scratch.text_raw(
+            text,
+            RECT {
+                left: 4,
+                top,
+                right: width,
+                bottom: top + probe_height,
+            },
+            font,
+            WHITE,
+            TextOpts {
+                halign: HAlign::Left,
+                vcenter: true,
+                ellipsis: false,
+                wrap: false,
+            },
+        );
+        let (ink_top, ink_bottom) = scratch.ink_rows()?;
+        let cell_top = top as f32 + (probe_height - cell) as f32 / 2.0;
+        let rel = ((ink_top + ink_bottom) as f32 / 2.0 - cell_top).round() as i32;
+        self.ink
+            .borrow_mut()
+            .entry(key)
+            .or_default()
+            .insert(text.to_string(), rel);
+        Some(rel)
+    }
+
+    /// Line cell height (GDI's `tmHeight`) for `font`, cached per face size.
+    fn cell_height(&self, font: Font) -> i32 {
+        let key = (font.px, font.bold);
+        if let Some(cached) = self.cells.borrow().get(&key) {
+            return *cached;
+        }
+        let height = self.text_height(font);
+        self.cells.borrow_mut().insert(key, height);
+        height
+    }
+
+    /// Pixel nudge that centres the rendered ink in `rect` instead of GDI's
+    /// line cell.
+    ///
+    /// Only CJK strings are nudged: their glyphs come from a linked fallback
+    /// face whose ideographic box rides above the Latin cap box, so they land
+    /// ~1.5px high at UI sizes. Latin text is already placed correctly by
+    /// `DT_VCENTER`, and "ink centring" would push its descenders back up.
+    fn ink_centre_nudge(&self, text: &str, font: Font, rect: RECT) -> i32 {
+        if !text.chars().any(is_cjk) {
+            return 0;
+        }
+        let height = rect.bottom - rect.top;
+        if height <= 0 {
+            return 0;
+        }
+        let Some(rel) = self.ink_centre_rel(text, font, height) else {
+            return 0;
+        };
+        let cell = self.cell_height(font);
+        // What DT_VCENTER does: the cell is centred in the rect.
+        let cell_top = (height - cell) as f32 / 2.0;
+        let ink_center = cell_top + rel as f32;
+        let target = height as f32 / 2.0;
+        ((target - ink_center).round() as i32).clamp(-4, 4)
+    }
 }
 
 impl Drop for Surface {
@@ -648,7 +810,11 @@ impl FontCache {
             )
         };
 
-        Font { hfont }
+        Font {
+            hfont,
+            px,
+            bold,
+        }
     }
 
     /// `size` is a WPF-style DIP em size.
@@ -841,6 +1007,80 @@ impl Drop for IconCache {
         unsafe {
             if !self.attributes.is_null() {
                 let _ = GdipDisposeImageAttributes(self.attributes);
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod centring_tests {
+    use super::*;
+
+    fn ink_bounds(surface: &Surface) -> Option<(i32, i32)> {
+        let slice = unsafe {
+            std::slice::from_raw_parts(
+                surface.bits as *const u8,
+                (surface.width * surface.height * 4) as usize,
+            )
+        };
+        let mut top = i32::MAX;
+        let mut bottom = i32::MIN;
+        for y in 0..surface.height {
+            for x in 0..surface.width {
+                let base = ((y * surface.width + x) * 4) as usize;
+                let sum = slice[base] as i32 + slice[base + 1] as i32 + slice[base + 2] as i32;
+                if sum > 120 {
+                    top = top.min(y);
+                    bottom = bottom.max(y);
+                }
+            }
+        }
+        (top <= bottom).then_some((top, bottom))
+    }
+
+    /// Draws `text` centred in a `height`-tall box and returns how far its ink
+    /// centre sits from the box centre (positive = low).
+    fn centre_error(scale: f32, size: f32, height: i32, text: &str) -> f32 {
+        let surface = Surface::new(240, 80).expect("surface");
+        let mut fonts = FontCache::new(scale);
+        surface.begin_frame();
+        surface.clear(HUD);
+        let rect = RECT {
+            left: 0,
+            top: 10,
+            bottom: 10 + height,
+            right: 240,
+        };
+        surface.text(text, rect, fonts.get(size, false), WHITE, TextOpts::centered(false));
+        let (top, bottom) = ink_bounds(&surface).expect("ink");
+        let box_centre = (rect.top + rect.bottom) as f32 / 2.0;
+        (top + bottom) as f32 / 2.0 - box_centre
+    }
+
+    #[test]
+    fn cjk_labels_are_optically_centred() {
+        // Heights mirror the real footer chips, buttons and coffee pill.
+        for scale in [1.0f32, 1.25, 1.5] {
+            for height in [29, 30, 33, 34, 40] {
+                for size in [9.0f32, 10.0, 11.0, 12.0, 13.0, 14.0] {
+                    for text in ["\u{4e2d}\u{6587}", "\u{53d6}\u{6d88}", "\u{8bf7}\u{559d}\u{5496}\u{5561}"] {
+                        let error = centre_error(scale, size, height, text);
+                        assert!(
+                            error.abs() <= 1.0,
+                            "'{text}' at {size}px, {height}px box, scale {scale}: off centre by {error}"
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn latin_text_keeps_gdi_centring() {
+        for height in [29, 33, 40] {
+            for size in [10.0f32, 11.0, 12.0, 13.0] {
+                let error = centre_error(1.0, size, height, "Cancel");
+                assert!(error.abs() <= 1.0, "Cancel at {size}px: off centre by {error}");
             }
         }
     }

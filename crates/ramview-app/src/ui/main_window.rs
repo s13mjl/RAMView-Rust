@@ -885,13 +885,24 @@ fn paint_treemap_box(
     let fill = over(HUD, WHITE, fill_alpha.round() as u8);
     let border = over(fill, WHITE, border_alpha.round() as u8);
 
-    surface.round_rect(rect, s(6.0), Some(fill), Some(border));
+    let box_width = rect.right - rect.left;
+    let box_height = rect.bottom - rect.top;
 
+    // A flat 6dip corner swallows a small box whole: the four arcs meet in the
+    // middle and the rounded rect degenerates into a circle/pill, which reads
+    // as a clipped block. Keep the corner proportional to the box instead.
+    let radius = s(6.0).min(box_width.min(box_height) / 4).max(1);
+    surface.round_rect(rect, radius, Some(fill), Some(border));
+
+    // Padding follows the box size too, so a narrow box still has room for its
+    // icon instead of giving up on everything inside.
+    let pad_x = s(4.0).min(box_width / 6).max(1);
+    let pad_y = s(3.0).min(box_height / 6).max(1);
     let inner = RECT {
-        left: rect.left + s(4.0),
-        top: rect.top + s(3.0),
-        right: rect.right - s(4.0),
-        bottom: rect.bottom - s(3.0),
+        left: rect.left + pad_x,
+        top: rect.top + pad_y,
+        right: rect.right - pad_x,
+        bottom: rect.bottom - pad_y,
     };
     if inner.right - inner.left < s(4.0) || inner.bottom - inner.top < s(6.0) {
         return;

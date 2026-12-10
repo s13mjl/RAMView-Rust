@@ -169,6 +169,9 @@ pub struct Surface {
     pub width: i32,
     pub height: i32,
     graphics: *mut GpGraphics,
+    /// DIB bits, kept for the off-screen render probe used in tests.
+    #[allow(dead_code)]
+    bits: *mut c_void,
     brushes: RefCell<HashMap<u32, *mut GpSolidFill>>,
     pens: RefCell<HashMap<(u32, u32, u8), *mut GpPen>>,
 }
@@ -225,6 +228,7 @@ impl Surface {
                 width,
                 height,
                 graphics,
+                bits,
                 brushes: RefCell::new(HashMap::new()),
                 pens: RefCell::new(HashMap::new()),
             })
@@ -549,6 +553,28 @@ impl Surface {
                 SRCCOPY,
             );
         }
+    }
+
+    /// Writes the painted DIB to a PNG. Test-only: used by the render probe to
+    /// inspect what the treemap actually draws.
+    #[cfg(test)]
+    pub fn save_png(&self, path: &std::path::Path) -> bool {
+        unsafe {
+            let _ = GdipFlush(self.graphics, FlushIntention(1));
+            let _ = windows::Win32::Graphics::Gdi::GdiFlush();
+        }
+        let count = (self.width * self.height) as usize;
+        let bgra = unsafe { std::slice::from_raw_parts(self.bits as *const u8, count * 4) };
+        let mut rgba = vec![0u8; count * 4];
+        for index in 0..count {
+            rgba[index * 4] = bgra[index * 4 + 2];
+            rgba[index * 4 + 1] = bgra[index * 4 + 1];
+            rgba[index * 4 + 2] = bgra[index * 4];
+            rgba[index * 4 + 3] = 255;
+        }
+        image::RgbaImage::from_raw(self.width as u32, self.height as u32, rgba)
+            .map(|image| image.save(path).is_ok())
+            .unwrap_or(false)
     }
 }
 

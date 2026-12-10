@@ -841,7 +841,15 @@ fn paint_treemap(ctx: &mut PaintCtx, canvas: RECT) {
         let hovered = hover.as_ref() == Some(&id);
 
         let saved_box = surface.save();
-        surface.clip(rect);
+        // The outline is a 1px stroke centred on the box rect, so the clip has
+        // to reach one pixel past it. Clipping to `rect` itself shaves off the
+        // right and bottom stroke and every tile reads as sliced off there.
+        surface.clip(RECT {
+            left: rect.left - 1,
+            top: rect.top - 1,
+            right: rect.right + 1,
+            bottom: rect.bottom + 1,
+        });
         paint_treemap_box(
             surface,
             fonts,
@@ -1930,4 +1938,83 @@ fn paint_tooltip(ctx: &mut PaintCtx, canvas: RECT) {
     }
 
     ctx.surface.restore(saved);
+}
+
+/// Off-screen render probe. Runs the real treemap paint into a DIB and writes
+/// PNGs to the temp directory, so tile geometry/outlines can be checked by eye
+/// (or by pixel sampling) without launching the window.
+///
+/// `cargo test --bin RAMView render_probe -- --ignored --nocapture`
+#[cfg(test)]
+mod render_probe {
+    use super::*;
+    use ramview_core::models::AppSettings;
+
+    fn render(scale: f32, canvas_w: i32, canvas_h: i32, count: i32, name: &str) {
+        let settings = AppSettings::default();
+        let mut vm = MainViewModel::new(&settings);
+        vm.processes = (0..count)
+            .map(|i| {
+                let mb = 4096 - (i as i64 * (4096 / count as i64).max(1));
+                let mut process =
+                    ProcessMemoryInfo::new(i as u32, format!("process{i}"), mb * 1024 * 1024);
+                process.percentage_of_tracked = mb as f64 / 90_000.0 * 100.0;
+                process
+            })
+            .collect();
+        vm.canvas_width = canvas_w as f64 / scale as f64;
+        vm.canvas_height = canvas_h as f64 / scale as f64;
+        vm.recalculate_treemap_layout(&settings);
+
+        let mut treemap = AnimatedTreemap::new();
+        treemap.sync(&vm.treemap_items, 0.0);
+        // Jump past the fade-in, otherwise every box paints at opacity 0.
+        treemap.update(1.0);
+
+        let surface = Surface::new(canvas_w, canvas_h).expect("offscreen surface");
+        surface.begin_frame();
+        surface.clear(HUD);
+
+        let mut fonts = FontCache::new(scale);
+        let mut icons = IconCache::default();
+        let mut hits = Vec::new();
+        let mut search = SearchField::default();
+        let mut ctx = PaintCtx {
+            surface: &surface,
+            scale,
+            fonts: &mut fonts,
+            icons: &mut icons,
+            hits: &mut hits,
+            vm: &vm,
+            treemap: &treemap,
+            hover: None,
+            pressed: None,
+            strip_scroll: 0,
+            tooltip: None,
+            cursor: POINT { x: 0, y: 0 },
+            search: &mut search,
+            caret_on: true,
+            maximized: false,
+        };
+        paint_treemap(
+            &mut ctx,
+            RECT {
+                left: 0,
+                top: 0,
+                right: canvas_w,
+                bottom: canvas_h,
+            },
+        );
+
+        let path = std::env::temp_dir().join(format!("ramview-treemap-{name}.png"));
+        assert!(surface.save_png(&path), "wrote {}", path.display());
+        println!("wrote {}", path.display());
+    }
+
+    #[test]
+    #[ignore = "visual check, writes PNGs to the temp directory"]
+    fn render_probe() {
+        render(1.25, 560, 300, 45, "wide");
+        render(1.25, 152, 149, 49, "grid");
+    }
 }

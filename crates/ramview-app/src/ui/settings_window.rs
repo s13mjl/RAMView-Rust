@@ -542,7 +542,7 @@ pub fn paint(app: &mut RamViewApp, surface: &Surface) {
             TextOpts::left(false),
         );
 
-        if let Some(clamped) = clip_to(row, geo.body) {
+        if let Some(clamped) = clip_to(checker, geo.body) {
             app.settings_hits.push(HitRegion {
                 rect: clamped,
                 id: HitId::SettingsCheck(index),

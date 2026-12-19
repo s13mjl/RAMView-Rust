@@ -257,7 +257,7 @@ curl.exe -X POST http://localhost:51888/api/kill `
 如果 RAM VIEW-Rust 对你有帮助，欢迎扫码赞赏，支持作者 s13mjl 的后续开发与维护：
 
 <p align="center">
-  <img src="assets/sponsor.jpg" alt="微信赞赏码" width="280">
+  <img src="assets/sponsor.png" alt="微信赞赏码" width="280">
 </p>
 
 ---

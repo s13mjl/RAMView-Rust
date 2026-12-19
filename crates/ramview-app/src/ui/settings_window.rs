@@ -11,6 +11,7 @@ use crate::render::{
 
 const CARD: Rgb = Rgb::new(0x0F, 0x17, 0x2A);
 const LABEL: Rgb = Rgb::new(0xE2, 0xE8, 0xF0);
+const SPONSOR_QR_PNG: &[u8] = include_bytes!("../../../../assets/sponsor.png");
 
 #[derive(Clone)]
 pub struct SettingsForm {
@@ -138,6 +139,16 @@ fn coffee_rect(scale: f32, body: &RECT, content_top: i32) -> RECT {
         top: base + s(scale, 12.0),
         right: body.right,
         bottom: base + s(scale, 12.0) + s(scale, 62.0),
+    }
+}
+
+fn sponsor_rect(scale: f32, body: &RECT, content_top: i32) -> RECT {
+    let coffee = coffee_rect(scale, body, content_top);
+    RECT {
+        left: body.left,
+        top: coffee.bottom + s(scale, 10.0),
+        right: body.right,
+        bottom: coffee.bottom + s(scale, 10.0) + s(scale, 76.0),
     }
 }
 
@@ -607,6 +618,80 @@ pub fn paint(app: &mut RamViewApp, surface: &Surface) {
         });
     }
 
+    // Sponsor card for the Rust secondary-development author.
+    let sponsor = sponsor_rect(scale, &geo.body, geo.content_top);
+    surface.round_rect(
+        sponsor,
+        s(scale, 8.0),
+        Some(over(CARD, WHITE, 0x1A)),
+        Some(over(CARD, WHITE, 0x35)),
+    );
+    let sponsor_label = tr(lang, "Sponsor QR", "查看赞赏码");
+    let sponsor_button_font = app.fonts.get(12.0, false);
+    let sponsor_button_width =
+        surface.text_width(sponsor_label, sponsor_button_font) + s(scale, 20.0);
+    let sponsor_button = RECT {
+        left: sponsor.right - s(scale, 12.0) - sponsor_button_width,
+        top: (sponsor.top + sponsor.bottom) / 2 - s(scale, 13.0),
+        right: sponsor.right - s(scale, 12.0),
+        bottom: (sponsor.top + sponsor.bottom) / 2 + s(scale, 13.0),
+    };
+    let sponsor_text_right = sponsor_button.left - s(scale, 10.0);
+
+    surface.text(
+        tr(
+            lang,
+            "RAM VIEW-Rust author: s13mjl",
+            "RAM VIEW-Rust 二次开发作者：s13mjl",
+        ),
+        RECT {
+            left: sponsor.left + s(scale, 12.0),
+            top: sponsor.top + s(scale, 10.0),
+            right: sponsor_text_right,
+            bottom: sponsor.top + s(scale, 32.0),
+        },
+        app.fonts.get(12.0, true),
+        WHITE,
+        TextOpts::left(false),
+    );
+    surface.text(
+        tr(
+            lang,
+            "Rust rewrite forked from the original RAMView",
+            "基于原版 RAMView 二次开发的 Rust 版本",
+        ),
+        RECT {
+            left: sponsor.left + s(scale, 12.0),
+            top: sponsor.top + s(scale, 34.0),
+            right: sponsor_text_right,
+            bottom: sponsor.top + s(scale, 58.0),
+        },
+        app.fonts.get(11.0, false),
+        TEXT_MUTED,
+        TextOpts::left(false),
+    );
+
+    let sponsor_hovered = app.settings_hover.as_ref() == Some(&HitId::SettingsSponsor);
+    surface.round_rect(
+        sponsor_button,
+        s(scale, 6.0),
+        Some(over(ACCENT, WHITE, if sponsor_hovered { 46 } else { 0 })),
+        Some(ACCENT_LIGHT),
+    );
+    surface.text(
+        sponsor_label,
+        sponsor_button,
+        sponsor_button_font,
+        WHITE,
+        TextOpts::centered(false),
+    );
+    if let Some(clamped) = clip_to(sponsor_button, geo.body) {
+        app.settings_hits.push(HitRegion {
+            rect: clamped,
+            id: HitId::SettingsSponsor,
+        });
+    }
+
     surface.restore(saved);
 
     // Footer
@@ -711,9 +796,145 @@ pub fn paint(app: &mut RamViewApp, surface: &Surface) {
     // Keep HUD referenced as the compositing base for the shared palette.
     let _ = HUD;
 
+    let sponsor = sponsor_rect(scale, &geo.body, geo.content_top);
     app.settings_max_scroll =
-        (coffee.bottom + app.settings_scroll + s(scale, 4.0) - geo.body.bottom).max(0);
+        (sponsor.bottom + app.settings_scroll + s(scale, 4.0) - geo.body.bottom).max(0);
     if app.settings_scroll > app.settings_max_scroll {
         app.settings_scroll = app.settings_max_scroll;
     }
+
+    if app.sponsor_popup {
+        paint_sponsor_popup(app, surface, width, height, lang);
+    }
+}
+
+fn paint_sponsor_popup(
+    app: &mut RamViewApp,
+    surface: &Surface,
+    width: i32,
+    height: i32,
+    lang: Language,
+) {
+    let scale = app.scale;
+    let s = |dip: f32| s(scale, dip);
+    let full = RECT {
+        left: 0,
+        top: 0,
+        right: width,
+        bottom: height,
+    };
+    surface.fill_alpha(full, Rgb::new(0, 0, 0), 0x99);
+    app.settings_hits.push(HitRegion {
+        rect: full,
+        id: HitId::SettingsSponsorBackdrop,
+    });
+
+    let card_width = s(320.0).min(width - s(24.0));
+    let card_height = s(380.0).min(height - s(24.0));
+    let card = RECT {
+        left: (width - card_width) / 2,
+        top: (height - card_height) / 2,
+        right: (width + card_width) / 2,
+        bottom: (height + card_height) / 2,
+    };
+    let card_bg = Rgb::new(0x0B, 0x0F, 0x19);
+    surface.round_rect(
+        card,
+        s(12.0),
+        Some(card_bg),
+        Some(over(card_bg, WHITE, 0x50)),
+    );
+    app.settings_hits.push(HitRegion {
+        rect: card,
+        id: HitId::SettingsSponsorCard,
+    });
+
+    surface.text(
+        tr(lang, "Sponsor RAM VIEW-Rust", "赞赏支持 RAM VIEW-Rust"),
+        RECT {
+            left: card.left + s(16.0),
+            top: card.top + s(16.0),
+            right: card.right - s(16.0),
+            bottom: card.top + s(40.0),
+        },
+        app.fonts.get(15.0, true),
+        WHITE,
+        TextOpts::centered(false),
+    );
+    surface.text(
+        tr(
+            lang,
+            "Scan to support s13mjl, Rust version author",
+            "扫码赞赏，支持 Rust 二次开发作者 s13mjl",
+        ),
+        RECT {
+            left: card.left + s(16.0),
+            top: card.top + s(42.0),
+            right: card.right - s(16.0),
+            bottom: card.top + s(60.0),
+        },
+        app.fonts.get(11.0, false),
+        TEXT_MUTED,
+        TextOpts::centered(false),
+    );
+
+    let plate_size = s(216.0).min(card_width - s(32.0)).min(card_height - s(164.0));
+    let plate = RECT {
+        left: (card.left + card.right - plate_size) / 2,
+        top: card.top + s(72.0),
+        right: (card.left + card.right + plate_size) / 2,
+        bottom: card.top + s(72.0) + plate_size,
+    };
+    surface.round_rect(
+        plate,
+        s(10.0),
+        Some(Rgb::new(0xFF, 0xFF, 0xFF)),
+        Some(over(WHITE, Rgb::new(0, 0, 0), 0x30)),
+    );
+    let qr_rect = RECT {
+        left: plate.left + s(8.0),
+        top: plate.top + s(8.0),
+        right: plate.right - s(8.0),
+        bottom: plate.bottom - s(8.0),
+    };
+    app.icons.draw(surface, "sponsor_qr", Some(SPONSOR_QR_PNG), qr_rect, 255);
+
+    surface.text(
+        tr(
+            lang,
+            "Author: s13mjl · Rust secondary development",
+            "作者：s13mjl · Rust 二次开发版本",
+        ),
+        RECT {
+            left: card.left + s(16.0),
+            top: plate.bottom + s(8.0),
+            right: card.right - s(16.0),
+            bottom: plate.bottom + s(26.0),
+        },
+        app.fonts.get(11.0, false),
+        TEXT_MUTED,
+        TextOpts::centered(false),
+    );
+
+    let close_label = tr(lang, "Close", "关闭");
+    let close_font = app.fonts.get(12.0, false);
+    let close_width = s(100.0).min(card_width - s(32.0));
+    let close = RECT {
+        left: (card.left + card.right - close_width) / 2,
+        top: card.bottom - s(16.0) - s(28.0),
+        right: (card.left + card.right + close_width) / 2,
+        bottom: card.bottom - s(16.0),
+    };
+    let close_hovered = app.settings_hover.as_ref() == Some(&HitId::SettingsSponsorClose);
+    surface.round_rect(
+        close,
+        s(6.0),
+        Some(over(ACCENT, WHITE, if close_hovered { 46 } else { 0 })),
+        Some(ACCENT_LIGHT),
+    );
+    surface.text(close_label, close, close_font, WHITE, TextOpts::centered(false));
+    app.settings_hits.push(HitRegion {
+        rect: close,
+        id: HitId::SettingsSponsorClose,
+    });
 }

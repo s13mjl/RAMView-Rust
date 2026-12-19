@@ -114,6 +114,7 @@ pub struct RamViewApp {
     pub settings_max_scroll: i32,
     pub settings_form: SettingsForm,
     pub settings_interval: SearchField,
+    pub sponsor_popup: bool,
     settings_language_backup: Language,
 
     terminate_tx: mpsc::Sender<TerminateResult>,
@@ -170,6 +171,7 @@ impl RamViewApp {
             settings_scroll: 0,
             settings_max_scroll: 0,
             settings_interval: SearchField::default(),
+            sponsor_popup: false,
             settings_language_backup: language,
             terminate_tx,
             terminate_rx,
@@ -793,6 +795,7 @@ impl RamViewApp {
         self.settings_interval.caret = self.settings_interval.text.len();
         self.settings_interval.anchor = None;
         self.settings_interval.focused = false;
+        self.sponsor_popup = false;
         self.settings_scroll = 0;
         self.settings_surface = None;
 
@@ -893,6 +896,7 @@ impl RamViewApp {
         self.settings_drag = None;
         self.settings_pressed = None;
         self.settings_interval.focused = false;
+        self.sponsor_popup = false;
     }
 
     /// Clamps the typed poll interval to 0.1-600 seconds and normalizes the text.
@@ -1642,7 +1646,6 @@ impl RamViewApp {
                     let shift = (GetKeyState(VK_SHIFT) as u16 & 0x8000) != 0;
                     let control = (GetKeyState(VK_CONTROL) as u16 & 0x8000) != 0;
                     let mut changed = false;
-
                     match key {
                         VK_BACK => changed = self.settings_interval.backspace(),
                         VK_DELETE => changed = self.settings_interval.delete_forward(),
@@ -1685,9 +1688,17 @@ impl RamViewApp {
                     let _ = InvalidateRect(hwnd, None, false);
                     return Some(LRESULT(0));
                 }
+                if self.sponsor_popup && wparam.0 as u32 == VK_ESCAPE {
+                    self.sponsor_popup = false;
+                    let _ = InvalidateRect(hwnd, None, false);
+                    return Some(LRESULT(0));
+                }
                 None
             }
             WM_MOUSEWHEEL => {
+                if self.sponsor_popup {
+                    return Some(LRESULT(0));
+                }
                 let delta = (wparam.0 >> 16) as i16 as i32;
                 self.settings_scroll =
                     (self.settings_scroll - delta / 120 * 40).clamp(0, self.settings_max_scroll);
@@ -1705,9 +1716,13 @@ impl RamViewApp {
                             )
                         })
                         .unwrap_or(false);
+                    let passive = matches!(
+                        self.settings_hover.as_ref(),
+                        Some(HitId::SettingsSponsorBackdrop) | Some(HitId::SettingsSponsorCard)
+                    );
                     let cursor = if over_field {
                         text_field_cursor()
-                    } else if self.settings_hover.is_some() {
+                    } else if self.settings_hover.is_some() && !passive {
                         LoadCursorW(None, IDC_HAND).unwrap_or_default()
                     } else {
                         LoadCursorW(None, IDC_ARROW).unwrap_or_default()
@@ -1734,6 +1749,11 @@ impl RamViewApp {
             HitId::SettingsClose | HitId::SettingsCancel => self.cancel_settings(),
             HitId::SettingsSave => self.save_settings(),
             HitId::SettingsCoffee => window::open_url("https://buymeacoffee.com/ahmadhassan806"),
+            HitId::SettingsSponsor => self.sponsor_popup = true,
+            HitId::SettingsSponsorClose | HitId::SettingsSponsorBackdrop => {
+                self.sponsor_popup = false;
+            }
+            HitId::SettingsSponsorCard => {}
             HitId::SettingsCheck(index) => settings_window::toggle_check(self, index),
             HitId::SettingsLanguage(index) => {
                 let language = if index == 0 {

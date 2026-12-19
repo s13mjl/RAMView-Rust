@@ -46,6 +46,7 @@ use crate::search::SearchField;
 use crate::treemap::{key_for, AnimatedTreemap};
 use crate::ui::main_window;
 use crate::ui::settings_window::{self, SettingsForm};
+use crate::ui::support_window;
 use crate::viewmodel::MainViewModel;
 use crate::worker::{PollConfig, PollWorker, Polled};
 
@@ -58,6 +59,7 @@ const WM_NCUAHDRAWFRAME: u32 = 0x00AF;
 const TIMER_TICK: usize = 1;
 const MAIN_CLASS: &str = "RAMViewMainWindow";
 const SETTINGS_CLASS: &str = "RAMViewSettingsWindow";
+const SUPPORT_CLASS: &str = "RAMViewSupportWindow";
 
 const VK_BACK: u32 = 0x08;
 const VK_RETURN: u32 = 0x0D;
@@ -117,6 +119,13 @@ pub struct RamViewApp {
     pub sponsor_popup: bool,
     settings_language_backup: Language,
 
+    pub support_hwnd: HWND,
+    pub support_surface: Option<Surface>,
+    pub support_hits: Vec<HitRegion>,
+    pub support_hover: Option<HitId>,
+    pub support_pressed: Option<HitId>,
+    pub support_show_qr: bool,
+
     terminate_tx: mpsc::Sender<TerminateResult>,
     terminate_rx: mpsc::Receiver<TerminateResult>,
 
@@ -173,6 +182,12 @@ impl RamViewApp {
             settings_interval: SearchField::default(),
             sponsor_popup: false,
             settings_language_backup: language,
+            support_hwnd: HWND::default(),
+            support_surface: None,
+            support_hits: Vec::new(),
+            support_hover: None,
+            support_pressed: None,
+            support_show_qr: false,
             terminate_tx,
             terminate_rx,
             started: Instant::now(),
@@ -556,6 +571,36 @@ impl RamViewApp {
         }
     }
 
+    fn paint_support(&mut self, hwnd: HWND) {
+        unsafe {
+            let mut paint_struct = PAINTSTRUCT::default();
+            let hdc = BeginPaint(hwnd, &mut paint_struct);
+
+            let mut client = RECT::default();
+            let _ = GetClientRect(hwnd, &mut client);
+            let width = client.right - client.left;
+            let height = client.bottom - client.top;
+
+            if width > 0 && height > 0 {
+                let needs_surface = match &self.support_surface {
+                    Some(surface) => surface.width != width || surface.height != height,
+                    None => true,
+                };
+                if needs_surface {
+                    self.support_surface = Surface::new(width, height);
+                }
+
+                if let Some(surface) = self.support_surface.take() {
+                    support_window::paint(self, &surface);
+                    surface.blit_to(hdc);
+                    self.support_surface = Some(surface);
+                }
+            }
+
+            let _ = EndPaint(hwnd, &paint_struct);
+        }
+    }
+
     // ---------------------------------------------------------------- layout / state
 
     fn client_size(&self) -> (i32, i32) {
@@ -712,6 +757,7 @@ impl RamViewApp {
         self.tooltip_visible = false;
         self.search.focused = false;
         self.close_settings();
+        self.close_support();
     }
 
     fn resize_for_mode(&mut self) {
@@ -781,8 +827,129 @@ impl RamViewApp {
 
     // ---------------------------------------------------------------- settings window
 
+    fn open_support(&mut self) {
+        self.search.focused = false;
+        self.close_settings();
+        self.invalidate();
+        self.support_show_qr = false;
+        self.support_surface = None;
+        self.support_hover = None;
+        self.support_pressed = None;
+
+        if self.support_hwnd.is_invalid() {
+            unsafe {
+                let instance = GetModuleHandleW(None)
+                    .map(|module| windows::Win32::Foundation::HINSTANCE(module.0))
+                    .unwrap_or_default();
+                if let Some(hwnd) = self.create_support_window(instance) {
+                    self.support_hwnd = hwnd;
+                }
+            }
+        }
+
+        if !self.support_hwnd.is_invalid() {
+            unsafe {
+                let _ = ShowWindow(self.support_hwnd, SW_SHOW);
+                let _ = SetForegroundWindow(self.support_hwnd);
+                let _ = InvalidateRect(self.support_hwnd, None, false);
+            }
+        }
+    }
+
+    unsafe fn create_support_window(
+        &self,
+        instance: windows::Win32::Foundation::HINSTANCE,
+    ) -> Option<HWND> {
+        let class = native_wide(SUPPORT_CLASS);
+        let class_name = PCWSTR::from_raw(class.as_ptr());
+
+        let window_class = WNDCLASSW {
+            style: CS_HREDRAW | CS_VREDRAW,
+            lpfnWndProc: Some(support_wndproc),
+            hInstance: instance,
+            hIcon: app_icon(instance),
+            hCursor: LoadCursorW(None, IDC_ARROW).unwrap_or_default(),
+            lpszClassName: class_name,
+            ..Default::default()
+        };
+        RegisterClassW(&window_class);
+
+        let width = (380.0 * self.scale).round() as i32;
+        let height = (392.0 * self.scale).round() as i32;
+        let screen_width = GetSystemMetrics(SM_CXSCREEN);
+        let screen_height = GetSystemMetrics(SM_CYSCREEN);
+        let mut owner = RECT::default();
+        let _ = GetWindowRect(self.hwnd, &mut owner);
+        let (mut x, mut y) = if owner.right > owner.left && owner.bottom > owner.top {
+            (
+                (owner.left + owner.right - width) / 2,
+                (owner.top + owner.bottom - height) / 2,
+            )
+        } else {
+            ((screen_width - width) / 2, (screen_height - height) / 2)
+        };
+        x = x.clamp(0, (screen_width - width).max(0));
+        y = y.clamp(0, (screen_height - height).max(0));
+
+        let title = native_wide(tr(
+            self.vm.language,
+            "Support Developer",
+            "支持开发者",
+        ));
+        let hwnd = CreateWindowExW(
+            WINDOW_EX_STYLE(0),
+            class_name,
+            PCWSTR::from_raw(title.as_ptr()),
+            WS_POPUP,
+            x,
+            y,
+            width,
+            height,
+            self.hwnd,
+            None,
+            instance,
+            None,
+        )
+        .ok()?;
+        if !try_round_window(hwnd) {
+            let _ = SetWindowRgn(
+                hwnd,
+                CreateRoundRectRgn(
+                    0,
+                    0,
+                    width + 1,
+                    height + 1,
+                    (24.0 * self.scale) as i32,
+                    (24.0 * self.scale) as i32,
+                ),
+                true,
+            );
+        }
+        let dark: i32 = 1;
+        let _ = DwmSetWindowAttribute(
+            hwnd,
+            DWMWA_USE_IMMERSIVE_DARK_MODE,
+            &dark as *const i32 as *const core::ffi::c_void,
+            std::mem::size_of::<i32>() as u32,
+        );
+
+        Some(hwnd)
+    }
+
+    fn close_support(&mut self) {
+        if !self.support_hwnd.is_invalid() {
+            unsafe {
+                let _ = ShowWindow(self.support_hwnd, SW_HIDE);
+            }
+        }
+        self.support_hover = None;
+        self.support_pressed = None;
+        self.support_show_qr = false;
+    }
+
     fn open_settings(&mut self) {
         self.search.focused = false;
+        self.close_support();
         self.invalidate();
         self.settings_language_backup = self.vm.language;
         self.settings_form = SettingsForm::from_settings(
@@ -1033,7 +1200,7 @@ impl RamViewApp {
                 self.resize_for_mode();
             }
             HitId::Settings => self.open_settings(),
-            HitId::Coffee => window::open_url("https://buymeacoffee.com/ahmadhassan806"),
+            HitId::Coffee => self.open_support(),
             HitId::Minimize => unsafe {
                 let _ = ShowWindow(self.hwnd, SW_MINIMIZE);
             },
@@ -1744,6 +1911,97 @@ impl RamViewApp {
         settings_window::set_slider_from_x(self, index, x);
     }
 
+    unsafe fn handle_support(
+        &mut self,
+        hwnd: HWND,
+        message: u32,
+        wparam: WPARAM,
+        lparam: LPARAM,
+    ) -> Option<LRESULT> {
+        match message {
+            WM_PAINT => {
+                self.paint_support(hwnd);
+                Some(LRESULT(0))
+            }
+            WM_ERASEBKGND => Some(LRESULT(1)),
+            WM_MOUSEMOVE => {
+                let x = loword(lparam.0) as i16 as i32;
+                let y = hiword(lparam.0) as i16 as i32;
+                let hit = hit_test(&self.support_hits, x, y);
+                if hit != self.support_hover {
+                    self.support_hover = hit;
+                    let _ = InvalidateRect(hwnd, None, false);
+                }
+                Some(LRESULT(0))
+            }
+            WM_LBUTTONDOWN => {
+                let x = loword(lparam.0) as i16 as i32;
+                let y = hiword(lparam.0) as i16 as i32;
+                self.support_pressed = hit_test(&self.support_hits, x, y);
+                let _ = InvalidateRect(hwnd, None, false);
+                Some(LRESULT(0))
+            }
+            WM_LBUTTONUP => {
+                let x = loword(lparam.0) as i16 as i32;
+                let y = hiword(lparam.0) as i16 as i32;
+                let released = hit_test(&self.support_hits, x, y);
+                let pressed = self.support_pressed.take();
+                if let (Some(pressed), Some(released)) = (pressed, released) {
+                    if pressed == released {
+                        self.activate_support(pressed);
+                    }
+                }
+                let _ = InvalidateRect(hwnd, None, false);
+                Some(LRESULT(0))
+            }
+            WM_KEYDOWN => {
+                if wparam.0 as u32 == VK_ESCAPE {
+                    self.close_support();
+                    return Some(LRESULT(0));
+                }
+                None
+            }
+            WM_SETCURSOR => {
+                let hit_code = loword(lparam.0);
+                if hit_code == HTCLIENT as u16 {
+                    let cursor = if self.support_hover.is_some() {
+                        LoadCursorW(None, IDC_HAND).unwrap_or_default()
+                    } else {
+                        LoadCursorW(None, IDC_ARROW).unwrap_or_default()
+                    };
+                    SetCursor(cursor);
+                    return Some(LRESULT(1));
+                }
+                None
+            }
+            WM_CLOSE => {
+                self.close_support();
+                Some(LRESULT(0))
+            }
+            _ => None,
+        }
+    }
+
+    fn activate_support(&mut self, id: HitId) {
+        match id {
+            HitId::SupportClose => {
+                self.close_support();
+                return;
+            }
+            HitId::SupportOriginal => {
+                window::open_url("https://buymeacoffee.com/ahmadhassan806");
+            }
+            HitId::SupportAuthor => self.support_show_qr = true,
+            HitId::SupportBack => self.support_show_qr = false,
+            _ => {}
+        }
+        if !self.support_hwnd.is_invalid() {
+            unsafe {
+                let _ = InvalidateRect(self.support_hwnd, None, false);
+            }
+        }
+    }
+
     fn activate_settings(&mut self, id: HitId) {
         match id {
             HitId::SettingsClose | HitId::SettingsCancel => self.cancel_settings(),
@@ -1877,6 +2135,23 @@ unsafe extern "system" fn settings_wndproc(
     }
     let app = &mut *pointer;
     match app.handle_settings(hwnd, message, wparam, lparam) {
+        Some(result) => result,
+        None => DefWindowProcW(hwnd, message, wparam, lparam),
+    }
+}
+
+unsafe extern "system" fn support_wndproc(
+    hwnd: HWND,
+    message: u32,
+    wparam: WPARAM,
+    lparam: LPARAM,
+) -> LRESULT {
+    let pointer = APP_PTR.load(Ordering::Relaxed);
+    if pointer.is_null() {
+        return DefWindowProcW(hwnd, message, wparam, lparam);
+    }
+    let app = &mut *pointer;
+    match app.handle_support(hwnd, message, wparam, lparam) {
         Some(result) => result,
         None => DefWindowProcW(hwnd, message, wparam, lparam),
     }

@@ -11,7 +11,7 @@ use crate::render::{
 
 const CARD: Rgb = Rgb::new(0x0F, 0x17, 0x2A);
 const LABEL: Rgb = Rgb::new(0xE2, 0xE8, 0xF0);
-const SPONSOR_QR_PNG: &[u8] = include_bytes!("../../../../assets/sponsor.png");
+pub(crate) const SPONSOR_QR_PNG: &[u8] = include_bytes!("../../../../assets/sponsor.png");
 
 #[derive(Clone)]
 pub struct SettingsForm {

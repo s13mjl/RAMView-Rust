@@ -252,6 +252,16 @@ curl.exe -X POST http://localhost:51888/api/kill `
 
 ---
 
+## 赞助支持
+
+如果 RAM VIEW 对你有帮助，欢迎扫码赞赏，支持后续开发与维护：
+
+<p align="center">
+  <img src="assets/sponsor.jpg" alt="微信赞赏码" width="280">
+</p>
+
+---
+
 ## English Summary
 
 RAM VIEW is a Windows desktop utility that visualizes live RAM usage as a squarified treemap of translucent glass tiles. This repository is a 1:1 Rust rewrite of the original WPF app, keeping the layout algorithm, filters, grouping, anti-dominance rule, protected-process denylist, tray/hotkey behavior, settings format and the local HTTP API on port 51888. The HUD is rendered by Win32 GDI (software) instead of a GPU stack, which keeps the executable around 0.7 MB and the working set in the 15–30 MB range. Build with `cargo build --release`.

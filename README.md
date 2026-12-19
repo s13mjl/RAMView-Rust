@@ -1,14 +1,14 @@
-# RAM VIEW · Rust Edition
+# RAM VIEW-Rust
 
-> **Real-Time Squarified Treemap RAM Visualizer for Windows** — a 1:1 Rust rewrite of [RAMView](https://github.com/Ahmadhassan806/RAMView).
+> **Real-Time Squarified Treemap RAM Visualizer for Windows** — a Rust secondary-development rewrite of [RAMView](https://github.com/Ahmadhassan806/RAMView), developed by [s13mjl](https://github.com/s13mjl).
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg?style=flat-square)](LICENSE)
 [![Rust](https://img.shields.io/badge/Rust-1.75%2B-orange.svg?style=flat-square&logo=rust)](https://www.rust-lang.org)
 [![Platform](https://img.shields.io/badge/Windows-10%20%2F%2011-0078D6.svg?style=flat-square&logo=windows)](https://www.microsoft.com/windows)
 
-RAM VIEW 把实时的物理内存占用画成一块块半透明玻璃方块：每个进程（或同名进程组）一块，面积按 Working Set 物理内存分配，布局使用 **Squarified Treemap**（Bruls / Huizing / van Wijk）算法，避免出现细长条。
+RAM VIEW-Rust 把实时的物理内存占用画成一块块半透明玻璃方块：每个进程（或同名进程组）一块，面积按 Working Set 物理内存分配，布局使用 **Squarified Treemap**（Bruls / Huizing / van Wijk）算法，避免出现细长条。
 
-本项目是原 C# / WPF 版本 **1:1 的 Rust 重写**：算法、排序、筛选、分组、防霸占、临界进程保护、托盘、全局热键、本地 HTTP API 与设置文件格式全部对齐；渲染层从 WPF/OpenGL 换成 **Win32 分层窗口 + GDI/GDI+ 抗锯齿软件绘制**，因此常驻内存大幅下降。
+本项目是由 **s13mjl** 基于原 C# / WPF 版本 **RAMView** 进行**二次开发**的 Rust 重写版（RAM VIEW-Rust）：算法、排序、筛选、分组、防霸占、临界进程保护、托盘、全局热键、本地 HTTP API 与设置文件格式全部对齐；渲染层从 WPF/OpenGL 换成 **Win32 分层窗口 + GDI/GDI+ 抗锯齿软件绘制**，因此常驻内存大幅下降。
 
 ---
 
@@ -248,13 +248,13 @@ curl.exe -X POST http://localhost:51888/api/kill `
 本项目采用 MIT 许可证，见 [LICENSE](LICENSE)。
 
 - 原始设计与 C# / WPF 实现：[Ahmadhassan806/RAMView](https://github.com/Ahmadhassan806/RAMView)（MIT）
-- Rust 重写：s13mjl
+- RAM VIEW-Rust 二次开发作者：s13mjl
 
 ---
 
 ## 赞助支持
 
-如果 RAM VIEW 对你有帮助，欢迎扫码赞赏，支持后续开发与维护：
+如果 RAM VIEW-Rust 对你有帮助，欢迎扫码赞赏，支持作者 s13mjl 的后续开发与维护：
 
 <p align="center">
   <img src="assets/sponsor.jpg" alt="微信赞赏码" width="280">
@@ -264,4 +264,4 @@ curl.exe -X POST http://localhost:51888/api/kill `
 
 ## English Summary
 
-RAM VIEW is a Windows desktop utility that visualizes live RAM usage as a squarified treemap of translucent glass tiles. This repository is a 1:1 Rust rewrite of the original WPF app, keeping the layout algorithm, filters, grouping, anti-dominance rule, protected-process denylist, tray/hotkey behavior, settings format and the local HTTP API on port 51888. The HUD is rendered by Win32 GDI (software) instead of a GPU stack, which keeps the executable around 0.7 MB and the working set in the 15–30 MB range. Build with `cargo build --release`.
+RAM VIEW-Rust is a Windows desktop utility that visualizes live RAM usage as a squarified treemap of translucent glass tiles. It is a Rust secondary-development rewrite by s13mjl of the original WPF app [RAMView](https://github.com/Ahmadhassan806/RAMView), keeping the layout algorithm, filters, grouping, anti-dominance rule, protected-process denylist, tray/hotkey behavior, settings format and the local HTTP API on port 51888. The HUD is rendered by Win32 GDI (software) instead of a GPU stack, which keeps the executable around 0.7 MB and the working set in the 15–30 MB range. Build with `cargo build --release`.

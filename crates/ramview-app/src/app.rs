@@ -114,6 +114,7 @@ pub struct RamViewApp {
     pub settings_drag: Option<u8>,
     pub settings_scroll: i32,
     pub settings_max_scroll: i32,
+    settings_scroll_accum: f64,
     pub settings_form: SettingsForm,
     pub settings_interval: SearchField,
     pub sponsor_popup: bool,
@@ -179,6 +180,7 @@ impl RamViewApp {
             settings_drag: None,
             settings_scroll: 0,
             settings_max_scroll: 0,
+            settings_scroll_accum: 0.0,
             settings_interval: SearchField::default(),
             sponsor_popup: false,
             settings_language_backup: language,
@@ -964,6 +966,7 @@ impl RamViewApp {
         self.settings_interval.focused = false;
         self.sponsor_popup = false;
         self.settings_scroll = 0;
+        self.settings_scroll_accum = 0.0;
         self.settings_surface = None;
 
         if self.settings_hwnd.is_invalid() {
@@ -1867,9 +1870,21 @@ impl RamViewApp {
                     return Some(LRESULT(0));
                 }
                 let delta = (wparam.0 >> 16) as i16 as i32;
-                self.settings_scroll =
-                    (self.settings_scroll - delta / 120 * 40).clamp(0, self.settings_max_scroll);
-                let _ = InvalidateRect(hwnd, None, false);
+                // Precision touchpads report small deltas (1-30) instead of whole
+                // 120-unit notches, so accumulate fractional pixels across events.
+                self.settings_scroll_accum += delta as f64 * (40.0 / 120.0);
+                let pixels = self.settings_scroll_accum.trunc() as i32;
+                if pixels != 0 {
+                    self.settings_scroll_accum -= pixels as f64;
+                    let before = self.settings_scroll;
+                    self.settings_scroll =
+                        (self.settings_scroll - pixels).clamp(0, self.settings_max_scroll);
+                    if self.settings_scroll != before {
+                        let _ = InvalidateRect(hwnd, None, false);
+                    } else {
+                        self.settings_scroll_accum = 0.0;
+                    }
+                }
                 Some(LRESULT(0))
             }
             WM_SETCURSOR => {

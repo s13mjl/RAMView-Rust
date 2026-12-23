@@ -407,18 +407,19 @@ impl RamViewApp {
                 let x = loword(lparam.0) as i16 as i32;
                 let y = hiword(lparam.0) as i16 as i32;
                 let hit = hit_test(&self.settings_hits, x, y);
-                let over_interval = hit
-                    .as_ref()
-                    .is_some_and(|id| matches!(id, HitId::SettingsInterval));
-                if over_interval {
-                    self.settings_interval.focused = true;
-                    self.settings_interval.anchor = None;
-                    self.settings_interval.caret = self.settings_interval.text.len();
+                let numeric_hit = match hit.as_ref() {
+                    Some(HitId::SettingsInterval) => Some(0u8),
+                    Some(HitId::SettingsHighThreshold) => Some(1),
+                    Some(HitId::SettingsCriticalThreshold) => Some(2),
+                    _ => None,
+                };
+                if let Some(index) = numeric_hit {
+                    self.focus_numeric_field(index);
                     let _ = SetFocus(hwnd);
                 } else {
-                    if self.settings_interval.focused {
-                        self.commit_interval();
-                        self.settings_interval.focused = false;
+                    if let Some(active) = self.active_numeric_field() {
+                        self.commit_numeric_field(active);
+                        self.clear_numeric_focus();
                     }
                     if let Some(HitId::SettingsSlider(index)) = hit {
                         self.settings_drag = Some(index);
@@ -446,17 +447,29 @@ impl RamViewApp {
                 Some(LRESULT(0))
             }
             WM_CHAR => {
-                if self.settings_interval.focused {
+                if let Some(active) = self.active_numeric_field() {
+                    let mut inserted = false;
                     if let Some(character) = char::from_u32(wparam.0 as u32) {
-                        let acceptable = character.is_ascii_digit()
-                            || (character == '.' && !self.settings_interval.text.contains('.'));
-                        if acceptable {
-                            let replaces_selection = self.settings_interval.selection().is_some();
-                            if replaces_selection || self.settings_interval.text.len() < 6 {
-                                self.settings_interval.insert(&character.to_string());
-                                self.interval_changed();
-                            }
+                        let field = match active {
+                            0 => &mut self.settings_interval,
+                            1 => &mut self.settings_high,
+                            _ => &mut self.settings_critical,
+                        };
+                        let acceptable = if active == 0 {
+                            character.is_ascii_digit()
+                                || (character == '.' && !field.text.contains('.'))
+                        } else {
+                            character.is_ascii_digit()
+                        };
+                        let max_len = if active == 0 { 6 } else { 3 };
+                        if acceptable && (field.selection().is_some() || field.text.len() < max_len)
+                        {
+                            field.insert(&character.to_string());
+                            inserted = true;
                         }
+                    }
+                    if inserted {
+                        self.numeric_field_changed(active);
                     }
                     let _ = InvalidateRect(hwnd, None, false);
                     return Some(LRESULT(0));
@@ -464,48 +477,85 @@ impl RamViewApp {
                 None
             }
             WM_KEYDOWN => {
-                if self.settings_interval.focused {
+                if let Some(active) = self.active_numeric_field() {
                     let key = wparam.0 as u32;
                     let shift = (GetKeyState(VK_SHIFT) as u16 & 0x8000) != 0;
                     let control = (GetKeyState(VK_CONTROL) as u16 & 0x8000) != 0;
                     let mut changed = false;
-                    match key {
-                        VK_BACK => changed = self.settings_interval.backspace(),
-                        VK_DELETE => changed = self.settings_interval.delete_forward(),
-                        VK_LEFT => self.settings_interval.move_caret(false, shift),
-                        VK_RIGHT => self.settings_interval.move_caret(true, shift),
-                        VK_HOME => self.settings_interval.home(shift),
-                        VK_END => self.settings_interval.end(shift),
-                        KEY_A if control => self.settings_interval.select_all(),
-                        KEY_V if control => {
-                            if let Some(text) = ramview_platform::clipboard::get_text(hwnd) {
-                                let digits: String = text
-                                    .chars()
-                                    .filter(|character| character.is_ascii_digit())
-                                    .take(3)
-                                    .collect();
-                                if !digits.is_empty() {
-                                    self.settings_interval.insert(&digits);
-                                    changed = true;
+                    let mut finish: Option<bool> = None;
+                    {
+                        let field = match active {
+                            0 => &mut self.settings_interval,
+                            1 => &mut self.settings_high,
+                            _ => &mut self.settings_critical,
+                        };
+                        match key {
+                            VK_BACK => changed = field.backspace(),
+                            VK_DELETE => changed = field.delete_forward(),
+                            VK_LEFT => field.move_caret(false, shift),
+                            VK_RIGHT => field.move_caret(true, shift),
+                            VK_HOME => field.home(shift),
+                            VK_END => field.end(shift),
+                            KEY_A if control => field.select_all(),
+                            KEY_C if control => {
+                                let text = field
+                                    .selected_text()
+                                    .map(str::to_string)
+                                    .unwrap_or_else(|| field.text.clone());
+                                if !text.is_empty() {
+                                    ramview_platform::clipboard::set_text(hwnd, &text);
                                 }
                             }
+                            KEY_V if control => {
+                                if let Some(text) = ramview_platform::clipboard::get_text(hwnd) {
+                                    let max_len = if active == 0 { 6 } else { 3 };
+                                    let filtered: String = text
+                                        .chars()
+                                        .filter(|character| {
+                                            character.is_ascii_digit()
+                                                || (active == 0 && *character == '.')
+                                        })
+                                        .take(max_len)
+                                        .collect();
+                                    if !filtered.is_empty() {
+                                        field.insert(&filtered);
+                                        changed = true;
+                                    }
+                                }
+                            }
+                            VK_ESCAPE => {
+                                if active == 0 {
+                                    field.text = settings_window::format_seconds(
+                                        self.settings_form.refresh_seconds,
+                                    );
+                                } else {
+                                    let value = if active == 1 {
+                                        self.settings_form.high_threshold
+                                    } else {
+                                        self.settings_form.critical_threshold
+                                    };
+                                    field.text = format!("{value:.0}");
+                                }
+                                field.caret = field.text.len();
+                                field.anchor = None;
+                                finish = Some(false);
+                            }
+                            VK_RETURN => finish = Some(true),
+                            _ => {}
                         }
-                        VK_ESCAPE => {
-                            self.settings_interval.text =
-                                settings_window::format_seconds(self.settings_form.refresh_seconds);
-                            self.settings_interval.caret = self.settings_interval.text.len();
-                            self.settings_interval.anchor = None;
-                            self.settings_interval.focused = false;
-                        }
-                        VK_RETURN => {
-                            self.commit_interval();
-                            self.settings_interval.focused = false;
-                        }
-                        _ => {}
                     }
 
-                    if changed {
-                        self.interval_changed();
+                    if let Some(commit) = finish {
+                        if commit {
+                            self.commit_numeric_field(active);
+                        }
+                        match active {
+                            0 => self.settings_interval.focused = false,
+                            1 => self.settings_high.focused = false,
+                            _ => self.settings_critical.focused = false,
+                        }
+                    } else if changed {
+                        self.numeric_field_changed(active);
                     }
                     let _ = InvalidateRect(hwnd, None, false);
                     return Some(LRESULT(0));
@@ -547,6 +597,8 @@ impl RamViewApp {
                             matches!(
                                 hit_test(&self.settings_hits, point.x, point.y),
                                 Some(HitId::SettingsInterval)
+                                    | Some(HitId::SettingsHighThreshold)
+                                    | Some(HitId::SettingsCriticalThreshold)
                             )
                         })
                         .unwrap_or(false);

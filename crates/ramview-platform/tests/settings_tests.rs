@@ -183,6 +183,7 @@ fn default_settings_match_the_original_members() {
     assert_eq!(defaults.overlay_height, 380.0);
     assert_eq!(defaults.high_memory_threshold_percent, 80.0);
     assert_eq!(defaults.critical_memory_threshold_percent, 90.0);
+    assert!(defaults.memory_alerts_enabled);
     assert_eq!(defaults.theme, "Dark");
     assert_eq!(defaults.filter_preset, "All");
     assert_eq!(defaults.global_hotkey, "Ctrl+Shift+R");

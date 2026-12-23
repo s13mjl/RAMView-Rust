@@ -151,16 +151,106 @@ impl RamViewApp {
         self.vm.memory_history = shared.history.clone();
         self.vm.processes = shared.processes.clone();
         self.vm.visual_state = shared.visual_state;
+
+        // Edge-triggered tray balloons for High / Critical thresholds.
+        let settings = self.settings.current_settings().clone();
+        if settings.memory_alerts_enabled {
+            let percentage = shared.snapshot.system_memory_usage_percentage();
+            let event = self.alerts.update(
+                percentage,
+                settings.high_memory_threshold_percent,
+                settings.critical_memory_threshold_percent,
+                Instant::now(),
+            );
+            if let Some(event) = event {
+                self.announce_alert(&event, percentage, shared.processes.as_slice());
+            }
+        } else {
+            self.alerts.reset();
+        }
+
         self.recalc_layout();
         self.update_tray_tooltip();
+    }
+
+    pub(super) fn announce_alert(
+        &self,
+        event: &AlertEvent,
+        percentage: f64,
+        processes: &[ProcessMemoryInfo],
+    ) {
+        let Some(shell) = &self.shell else {
+            return;
+        };
+        let language = self.vm.language;
+        let level = match event {
+            AlertEvent::Escalated(level) | AlertEvent::Recovered(level) => *level,
+        };
+        let level_label = match (language, level) {
+            (Language::Chinese, SystemMemoryVisualState::Critical) => "严重",
+            (Language::Chinese, _) => "偏高",
+            (Language::English, SystemMemoryVisualState::Critical) => "Critical",
+            (Language::English, _) => "High",
+        };
+        let title = match language {
+            Language::Chinese => format!("RAM View — 内存占用{level_label}"),
+            Language::English => format!("RAM View — Memory {level_label}"),
+        };
+        let message = match event {
+            AlertEvent::Escalated(_) => {
+                let largest = processes.iter().max_by_key(|process| process.working_set64);
+                let process_text = match largest {
+                    Some(process) => match language {
+                        Language::Chinese => {
+                            format!("{}（{}）", process.process_name, process.formatted_memory())
+                        }
+                        Language::English => {
+                            format!("{} ({})", process.process_name, process.formatted_memory())
+                        }
+                    },
+                    None => "-".to_string(),
+                };
+                match language {
+                    Language::Chinese => format!(
+                        "内存占用已达 {:.0}%，当前最大进程：{}",
+                        percentage, process_text
+                    ),
+                    Language::English => format!(
+                        "Memory usage reached {:.0}%. Largest process: {}",
+                        percentage, process_text
+                    ),
+                }
+            }
+            AlertEvent::Recovered(_) => match language {
+                Language::Chinese => {
+                    format!(
+                        "内存占用已回落至 {:.0}%，{level_label}告警解除。",
+                        percentage
+                    )
+                }
+                Language::English => format!(
+                    "Memory usage dropped to {:.0}%; the {level_label} alert is cleared.",
+                    percentage
+                ),
+            },
+        };
+        shell.show_balloon(&title, &message);
     }
 
     pub(super) fn update_tray_tooltip(&self) {
         let Some(snapshot) = &self.vm.snapshot else {
             return;
         };
+        let level_prefix = match (self.vm.language, self.vm.visual_state) {
+            (Language::Chinese, SystemMemoryVisualState::Critical) => "严重 · ",
+            (Language::Chinese, SystemMemoryVisualState::High) => "偏高 · ",
+            (Language::English, SystemMemoryVisualState::Critical) => "CRITICAL · ",
+            (Language::English, SystemMemoryVisualState::High) => "HIGH · ",
+            _ => "",
+        };
         let tooltip = format!(
-            "RAM View: {} / {} ({:.0}%)",
+            "RAM View: {}{} / {} ({:.0}%)",
+            level_prefix,
             snapshot.formatted_used(),
             snapshot.formatted_total(),
             snapshot.system_memory_usage_percentage()

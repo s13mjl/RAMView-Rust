@@ -394,7 +394,7 @@ impl RamViewApp {
         RegisterClassW(&window_class);
 
         let width = (440.0 * self.scale).round() as i32;
-        let height = (460.0 * self.scale).round() as i32;
+        let height = (520.0 * self.scale).round() as i32;
         let screen_width = GetSystemMetrics(SM_CXSCREEN);
         let screen_height = GetSystemMetrics(SM_CYSCREEN);
 

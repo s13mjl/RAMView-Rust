@@ -23,7 +23,8 @@ RAM VIEW-Rust 把实时的物理内存占用画成一块块半透明玻璃方块
 - **内存走势**：轮询线程保留最近 120 个系统内存使用率采样点，HUD 标题区的内存卡片内绘制最近 60 点的走势折线。
 - **临界进程保护（§23）**：`System / Idle / csrss / wininit / services / smss / lsass / dwm / svchost` 等一律拒绝终止；PID 0/4 直接拦截。
 - **玻璃 HUD**：分层窗口整体透明度、置顶、锁定位置、点击穿透（Ghost）。
-- **托盘 + 全局热键**：托盘菜单（显示/隐藏、紧凑模式、Ghost、设置、刷新、退出）、实时内存 Tooltip、气泡提示；`Ctrl+Shift+R` 切换显示。
+- **托盘 + 全局热键**：托盘菜单（显示/隐藏、紧凑模式、Ghost、设置、刷新、复制诊断信息、退出）、实时内存 Tooltip（带偏高/严重等级前缀）、气泡提示；`Ctrl+Shift+R` 切换显示。
+- **内存阈值告警**：内存占用升到 High / Critical 阈值（默认 80% / 90%）时弹一次托盘气泡，附带当前最大进程；回落 3 个百分点才解除（滞回），同一等级 5 分钟内不重复提醒；设置页可开关告警并修改两个阈值。
 - **本地 HTTP API（51888）**：`/api/snapshot`、`/api/health`、`/api/kill`，带 CORS，供网页可视化前端直接使用。
 - **完全离线**：无遥测、无外部请求、无账号。
 
@@ -222,6 +223,7 @@ curl.exe -X POST http://localhost:51888/api/kill `
   "OverlayHeight": 380,
   "HighMemoryThresholdPercent": 80.0,
   "CriticalMemoryThresholdPercent": 90.0,
+  "MemoryAlertsEnabled": true,
   "Theme": "Dark",
   "FilterPreset": "All",
   "GlobalHotkey": "Ctrl+Shift+R",
@@ -231,7 +233,7 @@ curl.exe -X POST http://localhost:51888/api/kill `
 }
 ```
 
-设置窗口可调整：刷新间隔、整体不透明度、防霸占上限、置顶、点击穿透、锁定位置、进程分组、显示系统进程、开机自启。保存后立即应用（刷新间隔与原版一致，重启后生效）。
+设置窗口可调整：刷新间隔、整体不透明度、防霸占上限、置顶、点击穿透、锁定位置、进程分组、显示系统进程、开机自启、内存占用告警开关与 High / Critical 阈值。保存后立即应用（刷新间隔与原版一致，重启后生效）。
 
 ---
 

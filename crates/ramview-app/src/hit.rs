@@ -36,6 +36,8 @@ pub enum HitId {
     SettingsCheck(u8),
     SettingsLanguage(u8),
     SettingsInterval,
+    SettingsHighThreshold,
+    SettingsCriticalThreshold,
 }
 
 pub struct HitRegion {

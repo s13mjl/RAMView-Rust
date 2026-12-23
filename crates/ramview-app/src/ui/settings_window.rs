@@ -24,6 +24,9 @@ pub struct SettingsForm {
     pub is_grouped: bool,
     pub show_system: bool,
     pub start_with_windows: bool,
+    pub memory_alerts: bool,
+    pub high_threshold: f64,
+    pub critical_threshold: f64,
     pub language: Language,
 }
 
@@ -43,6 +46,9 @@ impl SettingsForm {
             is_grouped: settings.is_grouped,
             show_system: settings.show_system_processes,
             start_with_windows: startup_enabled,
+            memory_alerts: settings.memory_alerts_enabled,
+            high_threshold: settings.high_memory_threshold_percent,
+            critical_threshold: settings.critical_memory_threshold_percent,
             language,
         }
     }
@@ -131,8 +137,33 @@ fn checkbox_rect(scale: f32, body: &RECT, content_top: i32, index: u8) -> RECT {
     }
 }
 
+fn thresholds_base(scale: f32, content_top: i32) -> i32 {
+    content_top + s(scale, 54.0) * 3 + s(scale, 4.0) + s(scale, 26.0) * 7 + s(scale, 8.0)
+}
+
+fn threshold_label_rect(scale: f32, body: &RECT, content_top: i32, index: u8) -> RECT {
+    let row_top = thresholds_base(scale, content_top) + s(scale, 34.0) * index as i32;
+    RECT {
+        left: body.left,
+        top: row_top,
+        right: body.left + s(scale, 150.0),
+        bottom: row_top + s(scale, 24.0),
+    }
+}
+
+fn threshold_field_rect(scale: f32, body: &RECT, content_top: i32, index: u8) -> RECT {
+    let row_top = thresholds_base(scale, content_top) + s(scale, 34.0) * index as i32;
+    let _ = body;
+    RECT {
+        left: body.left + s(scale, 156.0),
+        top: row_top,
+        right: body.left + s(scale, 216.0),
+        bottom: row_top + s(scale, 24.0),
+    }
+}
+
 fn coffee_rect(scale: f32, body: &RECT, content_top: i32) -> RECT {
-    let base = content_top + s(scale, 54.0) * 3 + s(scale, 4.0) + s(scale, 26.0) * 6;
+    let base = thresholds_base(scale, content_top) + s(scale, 34.0) * 2;
     RECT {
         left: body.left,
         top: base + s(scale, 12.0),
@@ -201,7 +232,8 @@ pub fn toggle_check(app: &mut RamViewApp, index: u8) {
         2 => form.lock_position = !form.lock_position,
         3 => form.is_grouped = !form.is_grouped,
         4 => form.show_system = !form.show_system,
-        _ => form.start_with_windows = !form.start_with_windows,
+        5 => form.start_with_windows = !form.start_with_windows,
+        _ => form.memory_alerts = !form.memory_alerts,
     }
 }
 
@@ -474,6 +506,11 @@ pub fn paint(app: &mut RamViewApp, surface: &Surface) {
             "显示 Windows 系统进程",
         ),
         tr(lang, "Start Automatically with Windows", "开机自动启动"),
+        tr(
+            lang,
+            "Memory Usage Alerts (tray balloon)",
+            "内存占用告警（托盘气泡）",
+        ),
     ];
     let check_values = [
         app.settings_form.always_on_top,
@@ -482,9 +519,10 @@ pub fn paint(app: &mut RamViewApp, surface: &Surface) {
         app.settings_form.is_grouped,
         app.settings_form.show_system,
         app.settings_form.start_with_windows,
+        app.settings_form.memory_alerts,
     ];
 
-    for index in 0..6u8 {
+    for index in 0..7u8 {
         let row = checkbox_rect(scale, &geo.body, geo.content_top, index);
         let box_size = s(scale, 14.0);
         let checker = RECT {
@@ -546,6 +584,95 @@ pub fn paint(app: &mut RamViewApp, surface: &Surface) {
             app.settings_hits.push(HitRegion {
                 rect: clamped,
                 id: HitId::SettingsCheck(index),
+            });
+        }
+    }
+
+    // Memory alert thresholds: typed numeric fields (percent).
+    let threshold_labels = [
+        tr(lang, "High Memory Threshold (%):", "偏高内存告警阈值 (%)："),
+        tr(
+            lang,
+            "Critical Memory Threshold (%):",
+            "严重内存告警阈值 (%)：",
+        ),
+    ];
+    for index in 0..2u8 {
+        let label_rect = threshold_label_rect(scale, &geo.body, geo.content_top, index);
+        surface.text(
+            threshold_labels[index as usize],
+            label_rect,
+            app.fonts.get(12.0, false),
+            LABEL,
+            TextOpts::left(false),
+        );
+
+        let field = threshold_field_rect(scale, &geo.body, geo.content_top, index);
+        let state = if index == 0 {
+            &app.settings_high
+        } else {
+            &app.settings_critical
+        };
+        let focused = state.focused;
+        let value_text = state.text.clone();
+        let caret = state.caret.min(value_text.len());
+        surface.round_rect(
+            field,
+            s(scale, 6.0),
+            Some(over(CARD, WHITE, 0x18)),
+            Some(if focused {
+                ACCENT
+            } else {
+                over(CARD, WHITE, 0x35)
+            }),
+        );
+        let field_font = app.fonts.get(12.0, false);
+        let text_left = field.left + s(scale, 8.0);
+        surface.text(
+            &value_text,
+            RECT {
+                left: text_left,
+                top: field.top,
+                right: field.right - s(scale, 4.0),
+                bottom: field.bottom,
+            },
+            field_font,
+            WHITE,
+            TextOpts::left(false),
+        );
+        if focused && app.caret_phase {
+            let caret_x = text_left + surface.text_width(&value_text[..caret], field_font);
+            surface.fill(
+                RECT {
+                    left: caret_x,
+                    top: field.top + s(scale, 4.0),
+                    right: caret_x + s(scale, 1.0).max(1),
+                    bottom: field.bottom - s(scale, 4.0),
+                },
+                WHITE,
+            );
+        }
+        surface.text(
+            "%",
+            RECT {
+                left: field.right + s(scale, 4.0),
+                top: field.top,
+                right: geo.body.right,
+                bottom: field.bottom,
+            },
+            value_font,
+            TEXT_MUTED,
+            TextOpts::left(false),
+        );
+
+        if let Some(clamped) = clip_to(field, geo.body) {
+            app.settings_hits.push(HitRegion {
+                rect: clamped,
+                id: if index == 0 {
+                    HitId::SettingsHighThreshold
+                } else {
+                    HitId::SettingsCriticalThreshold
+                },
             });
         }
     }

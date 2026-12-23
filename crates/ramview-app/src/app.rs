@@ -3,7 +3,7 @@ use std::sync::{mpsc, Arc, Mutex, OnceLock};
 use std::time::Instant;
 
 use ramview_core::i18n::{tr, Language};
-use ramview_core::models::{ProcessMemoryInfo, APP_MODE_COMPACT_STRIP};
+use ramview_core::models::{ProcessMemoryInfo, SystemMemoryVisualState, APP_MODE_COMPACT_STRIP};
 use ramview_platform::api_server::{
     generate_api_token, new_snapshot_cache, ApiPolicy, LocalApiServer, SnapshotCache,
 };
@@ -42,6 +42,7 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
 };
 use windows::Win32::UI::WindowsAndMessaging::*;
 
+use crate::alerts::{AlertEvent, AlertTracker};
 use crate::hit::{contains, hit_test, HitId, HitRegion};
 use crate::layout;
 use crate::native_wide;
@@ -125,8 +126,11 @@ pub struct RamViewApp {
     settings_scroll_accum: f64,
     pub settings_form: SettingsForm,
     pub settings_interval: SearchField,
+    pub settings_high: SearchField,
+    pub settings_critical: SearchField,
     pub sponsor_popup: bool,
     settings_language_backup: Language,
+    alerts: AlertTracker,
 
     pub support_hwnd: HWND,
     pub support_surface: Option<Surface>,
@@ -199,8 +203,11 @@ impl RamViewApp {
             settings_max_scroll: 0,
             settings_scroll_accum: 0.0,
             settings_interval: SearchField::default(),
+            settings_high: SearchField::default(),
+            settings_critical: SearchField::default(),
             sponsor_popup: false,
             settings_language_backup: language,
+            alerts: AlertTracker::new(),
             support_hwnd: HWND::default(),
             support_surface: None,
             support_hits: Vec::new(),

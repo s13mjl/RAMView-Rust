@@ -134,6 +134,14 @@ impl RamViewApp {
         self.settings_interval.caret = self.settings_interval.text.len();
         self.settings_interval.anchor = None;
         self.settings_interval.focused = false;
+        self.settings_high.text = format!("{:.0}", self.settings_form.high_threshold);
+        self.settings_high.caret = self.settings_high.text.len();
+        self.settings_high.anchor = None;
+        self.settings_high.focused = false;
+        self.settings_critical.text = format!("{:.0}", self.settings_form.critical_threshold);
+        self.settings_critical.caret = self.settings_critical.text.len();
+        self.settings_critical.anchor = None;
+        self.settings_critical.focused = false;
         self.sponsor_popup = false;
         self.settings_scroll = 0;
         self.settings_scroll_accum = 0.0;
@@ -168,6 +176,8 @@ impl RamViewApp {
         self.settings_drag = None;
         self.settings_pressed = None;
         self.settings_interval.focused = false;
+        self.settings_high.focused = false;
+        self.settings_critical.focused = false;
         self.sponsor_popup = false;
     }
 
@@ -196,6 +206,108 @@ impl RamViewApp {
                 self.settings_interval.anchor = None;
             }
             self.settings_form.refresh_seconds = value.clamp(0.1, 600.0);
+        }
+    }
+
+    fn commit_threshold_field(&mut self, high: bool) {
+        let (field, current, min, max) = if high {
+            (
+                &mut self.settings_high,
+                self.settings_form.high_threshold,
+                1.0,
+                99.0,
+            )
+        } else {
+            (
+                &mut self.settings_critical,
+                self.settings_form.critical_threshold,
+                2.0,
+                100.0,
+            )
+        };
+        let value = field
+            .text
+            .parse::<f64>()
+            .ok()
+            .map(|value| value.round())
+            .unwrap_or(current)
+            .clamp(min, max);
+        field.text = format!("{value:.0}");
+        field.caret = field.text.len();
+        field.anchor = None;
+        if high {
+            self.settings_form.high_threshold = value;
+        } else {
+            self.settings_form.critical_threshold = value;
+        }
+    }
+
+    /// Index of the focused numeric settings field: 0 interval, 1 high, 2 critical.
+    pub(super) fn active_numeric_field(&self) -> Option<u8> {
+        if self.settings_interval.focused {
+            Some(0)
+        } else if self.settings_high.focused {
+            Some(1)
+        } else if self.settings_critical.focused {
+            Some(2)
+        } else {
+            None
+        }
+    }
+
+    pub(super) fn focus_numeric_field(&mut self, index: u8) {
+        match index {
+            0 => {
+                self.settings_interval.focused = true;
+                self.settings_interval.anchor = None;
+                self.settings_interval.caret = self.settings_interval.text.len();
+                self.settings_high.focused = false;
+                self.settings_critical.focused = false;
+            }
+            1 => {
+                self.settings_high.focused = true;
+                self.settings_high.anchor = None;
+                self.settings_high.caret = self.settings_high.text.len();
+                self.settings_interval.focused = false;
+                self.settings_critical.focused = false;
+            }
+            _ => {
+                self.settings_critical.focused = true;
+                self.settings_critical.anchor = None;
+                self.settings_critical.caret = self.settings_critical.text.len();
+                self.settings_interval.focused = false;
+                self.settings_high.focused = false;
+            }
+        }
+    }
+
+    pub(super) fn clear_numeric_focus(&mut self) {
+        self.settings_interval.focused = false;
+        self.settings_high.focused = false;
+        self.settings_critical.focused = false;
+    }
+
+    pub(super) fn commit_numeric_field(&mut self, index: u8) {
+        match index {
+            0 => self.commit_interval(),
+            1 => self.commit_threshold_field(true),
+            _ => self.commit_threshold_field(false),
+        }
+    }
+
+    pub(super) fn numeric_field_changed(&mut self, index: u8) {
+        match index {
+            0 => self.interval_changed(),
+            1 => {
+                if let Ok(value) = self.settings_high.text.parse::<f64>() {
+                    self.settings_form.high_threshold = value.clamp(1.0, 99.0);
+                }
+            }
+            _ => {
+                if let Ok(value) = self.settings_critical.text.parse::<f64>() {
+                    self.settings_form.critical_threshold = value.clamp(2.0, 100.0);
+                }
+            }
         }
     }
 
@@ -234,8 +346,22 @@ impl RamViewApp {
 
     pub(super) fn save_settings(&mut self) {
         self.commit_interval();
+        self.commit_threshold_field(true);
+        self.commit_threshold_field(false);
         let form = self.settings_form.clone();
         let mut settings = self.settings.current_settings().clone();
+
+        let mut high = form.high_threshold.clamp(1.0, 99.0).round();
+        let mut critical = form.critical_threshold.clamp(2.0, 100.0).round();
+        if critical <= high {
+            critical = (high + 1.0).min(100.0);
+            if critical <= high {
+                high = (critical - 1.0).max(1.0);
+            }
+        }
+        settings.high_memory_threshold_percent = high;
+        settings.critical_memory_threshold_percent = critical;
+        settings.memory_alerts_enabled = form.memory_alerts;
 
         settings.refresh_interval_ms =
             (form.refresh_seconds.clamp(0.1, 600.0) * 1000.0).round() as i32;
@@ -263,6 +389,8 @@ impl RamViewApp {
         }
         let saved = self.settings.save_settings(settings.clone());
 
+        // Thresholds or the alert switch may have changed: re-evaluate from Normal.
+        self.alerts.reset();
         self.set_language(form.language);
 
         self.update_layered_alpha(self.hwnd);

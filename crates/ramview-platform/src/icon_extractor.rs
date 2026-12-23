@@ -272,7 +272,7 @@ unsafe fn bitmap_to_png(color: HBITMAP, mask: HBITMAP) -> Option<Vec<u8>> {
     // Icons without an alpha channel carry transparency in the AND mask.
     if all_alpha_zero && !mask.is_invalid() {
         if let Some(mask_bits) = read_dib(mask, width, height, 1) {
-            let stride = ((width + 31) / 32) * 4;
+            let stride = width.div_ceil(32) * 4;
             for y in 0..height as usize {
                 for x in 0..width as usize {
                     let byte_index = y * stride as usize + x / 8;
@@ -314,7 +314,7 @@ unsafe fn read_dib(bitmap: HBITMAP, width: u32, height: u32, bit_count: u16) -> 
     let byte_count = if bit_count == 32 {
         (width * height * 4) as usize
     } else {
-        let stride = ((width + 31) / 32) * 4;
+        let stride = width.div_ceil(32) * 4;
         (stride * height) as usize
     };
 

@@ -10,21 +10,21 @@ use windows::Win32::Graphics::Gdi::{
     BitBlt, CreateCompatibleDC, CreateDIBSection, CreateFontW, DeleteDC, DeleteObject, DrawTextW,
     GetTextExtentPoint32W, IntersectClipRect, RestoreDC, SaveDC, SelectObject, SetBkMode,
     SetTextColor, BITMAPINFO, BITMAPINFOHEADER, BI_RGB, CLEARTYPE_QUALITY, CLIP_DEFAULT_PRECIS,
-    DIB_RGB_COLORS, DEFAULT_CHARSET, DEFAULT_PITCH, DRAW_TEXT_FORMAT, DT_CENTER, DT_END_ELLIPSIS,
+    DEFAULT_CHARSET, DEFAULT_PITCH, DIB_RGB_COLORS, DRAW_TEXT_FORMAT, DT_CENTER, DT_END_ELLIPSIS,
     DT_LEFT, DT_NOPREFIX, DT_RIGHT, DT_SINGLELINE, DT_VCENTER, DT_WORDBREAK, FF_DONTCARE, HBITMAP,
     HDC, HFONT, HGDIOBJ, OUT_DEFAULT_PRECIS, SRCCOPY, TRANSPARENT,
 };
 use windows::Win32::Graphics::GdiPlus::{
+    ColorAdjustType, ColorMatrix, ColorMatrixFlags, CombineMode, DashCap, FillMode, FlushIntention,
     GdipAddPathArc, GdipClosePathFigure, GdipCreateBitmapFromScan0, GdipCreateFromHDC,
-    GdipCreateImageAttributes, GdipCreatePath, GdipCreatePen1, GdipCreateSolidFill, GdipDeleteBrush,
-    GdipDeleteGraphics, GdipDeletePath, GdipDeletePen, GdipDisposeImage,
-    GdipDisposeImageAttributes, GdipDrawEllipse, GdipDrawImageRectRectI, GdipDrawLine, GdipDrawPath,
-    GdipFillEllipse, GdipFillPath, GdipFillRectangle, GdipFlush, GdipRestoreGraphics,
-    GdipSaveGraphics, GdipSetClipRect, GdipSetImageAttributesColorMatrix,
-    GdipSetInterpolationMode, GdipSetPenLineCap197819, GdipSetSmoothingMode, GdiplusStartup,
-    GdiplusStartupInput, ColorAdjustType, ColorMatrix, ColorMatrixFlags, CombineMode, DashCap,
-    FillMode, FlushIntention, GpBitmap, GpBrush, GpGraphics, GpImage, GpImageAttributes, GpPath,
-    GpPen, GpSolidFill, InterpolationMode, LineCap, SmoothingMode, Unit,
+    GdipCreateImageAttributes, GdipCreatePath, GdipCreatePen1, GdipCreateSolidFill,
+    GdipDeleteBrush, GdipDeleteGraphics, GdipDeletePath, GdipDeletePen, GdipDisposeImage,
+    GdipDisposeImageAttributes, GdipDrawEllipse, GdipDrawImageRectRectI, GdipDrawLine,
+    GdipDrawPath, GdipFillEllipse, GdipFillPath, GdipFillRectangle, GdipFlush, GdipRestoreGraphics,
+    GdipSaveGraphics, GdipSetClipRect, GdipSetImageAttributesColorMatrix, GdipSetInterpolationMode,
+    GdipSetPenLineCap197819, GdipSetSmoothingMode, GdiplusStartup, GdiplusStartupInput, GpBitmap,
+    GpBrush, GpGraphics, GpImage, GpImageAttributes, GpPath, GpPen, GpSolidFill, InterpolationMode,
+    LineCap, SmoothingMode, Unit,
 };
 
 use crate::native_wide;
@@ -181,6 +181,8 @@ pub struct SurfaceState {
 }
 
 /// 32bpp top-down DIB with a memory DC, painted through GDI+ (anti-aliased).
+type InkCacheMap = HashMap<(i32, bool, i32), HashMap<String, i32>>;
+
 pub struct Surface {
     pub hdc: HDC,
     bitmap: HBITMAP,
@@ -194,7 +196,7 @@ pub struct Surface {
     brushes: RefCell<HashMap<u32, *mut GpSolidFill>>,
     pens: RefCell<HashMap<(u32, u32, u8), *mut GpPen>>,
     /// (font px, bold, box height) -> text -> ink centre vs. line cell top.
-    ink: RefCell<HashMap<(i32, bool, i32), HashMap<String, i32>>>,
+    ink: RefCell<InkCacheMap>,
     /// (font px, bold) -> line cell height.
     cells: RefCell<HashMap<(i32, bool), i32>>,
 }
@@ -299,12 +301,7 @@ impl Surface {
             let thickness = (width as f32 / 10.0).max(1.0);
             let _ = GdipCreatePen1(color.argb(), thickness, Unit(2), &mut pen);
             if round_caps {
-                let _ = GdipSetPenLineCap197819(
-                    pen,
-                    LineCap(2),
-                    LineCap(2),
-                    DashCap(2),
-                );
+                let _ = GdipSetPenLineCap197819(pen, LineCap(2), LineCap(2), DashCap(2));
             }
         }
         self.pens.borrow_mut().insert(key, pen);
@@ -810,11 +807,7 @@ impl FontCache {
             )
         };
 
-        Font {
-            hfont,
-            px,
-            bold,
-        }
+        Font { hfont, px, bold }
     }
 
     /// `size` is a WPF-style DIP em size.
@@ -1051,7 +1044,13 @@ mod centring_tests {
             bottom: 10 + height,
             right: 240,
         };
-        surface.text(text, rect, fonts.get(size, false), WHITE, TextOpts::centered(false));
+        surface.text(
+            text,
+            rect,
+            fonts.get(size, false),
+            WHITE,
+            TextOpts::centered(false),
+        );
         let (top, bottom) = ink_bounds(&surface).expect("ink");
         let box_centre = (rect.top + rect.bottom) as f32 / 2.0;
         (top + bottom) as f32 / 2.0 - box_centre
@@ -1063,7 +1062,11 @@ mod centring_tests {
         for scale in [1.0f32, 1.25, 1.5] {
             for height in [29, 30, 33, 34, 40] {
                 for size in [9.0f32, 10.0, 11.0, 12.0, 13.0, 14.0] {
-                    for text in ["\u{4e2d}\u{6587}", "\u{53d6}\u{6d88}", "\u{8bf7}\u{559d}\u{5496}\u{5561}"] {
+                    for text in [
+                        "\u{4e2d}\u{6587}",
+                        "\u{53d6}\u{6d88}",
+                        "\u{8bf7}\u{559d}\u{5496}\u{5561}",
+                    ] {
                         let error = centre_error(scale, size, height, text);
                         assert!(
                             error.abs() <= 1.0,
@@ -1080,7 +1083,10 @@ mod centring_tests {
         for height in [29, 33, 40] {
             for size in [10.0f32, 11.0, 12.0, 13.0] {
                 let error = centre_error(1.0, size, height, "Cancel");
-                assert!(error.abs() <= 1.0, "Cancel at {size}px: off centre by {error}");
+                assert!(
+                    error.abs() <= 1.0,
+                    "Cancel at {size}px: off centre by {error}"
+                );
             }
         }
     }

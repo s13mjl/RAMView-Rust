@@ -95,9 +95,7 @@ impl ProcessMonitor {
             let start_time = {
                 let seconds = process.start_time();
                 if seconds > 0 {
-                    chrono::Local
-                        .timestamp_opt(seconds as i64, 0)
-                        .single()
+                    chrono::Local.timestamp_opt(seconds as i64, 0).single()
                 } else {
                     None
                 }

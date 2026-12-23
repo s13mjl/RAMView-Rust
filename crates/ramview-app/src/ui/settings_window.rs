@@ -34,8 +34,7 @@ impl SettingsForm {
         language: Language,
     ) -> Self {
         Self {
-            refresh_seconds: (settings.refresh_interval_ms as f64 / 1000.0)
-                .clamp(0.1, 600.0),
+            refresh_seconds: (settings.refresh_interval_ms as f64 / 1000.0).clamp(0.1, 600.0),
             window_opacity: settings.window_opacity,
             anti_dominance: settings.anti_dominance_max_area_share,
             always_on_top: settings.always_on_top,
@@ -212,7 +211,8 @@ fn settings_client_size(app: &RamViewApp) -> (i32, i32) {
     }
     unsafe {
         let mut client = RECT::default();
-        let _ = windows::Win32::UI::WindowsAndMessaging::GetClientRect(app.settings_hwnd, &mut client);
+        let _ =
+            windows::Win32::UI::WindowsAndMessaging::GetClientRect(app.settings_hwnd, &mut client);
         (client.right, client.bottom)
     }
 }
@@ -277,8 +277,22 @@ pub fn paint(app: &mut RamViewApp, surface: &Surface) {
     let cx = (close.left as f32 + close.right as f32) * 0.5;
     let cy = (close.top as f32 + close.bottom as f32) * 0.5;
     let cross_width = (1.2 * scale).max(1.0);
-    surface.line_f32(cx - cross, cy - cross, cx + cross, cy + cross, TEXT_PRIMARY, cross_width);
-    surface.line_f32(cx - cross, cy + cross, cx + cross, cy - cross, TEXT_PRIMARY, cross_width);
+    surface.line_f32(
+        cx - cross,
+        cy - cross,
+        cx + cross,
+        cy + cross,
+        TEXT_PRIMARY,
+        cross_width,
+    );
+    surface.line_f32(
+        cx - cross,
+        cy + cross,
+        cx + cross,
+        cy - cross,
+        TEXT_PRIMARY,
+        cross_width,
+    );
     app.settings_hits.push(HitRegion {
         rect: close,
         id: HitId::SettingsClose,
@@ -343,8 +357,7 @@ pub fn paint(app: &mut RamViewApp, surface: &Surface) {
             );
 
             if focused && app.caret_phase {
-                let caret_x =
-                    text_left + surface.text_width(&interval_text[..caret], field_font);
+                let caret_x = text_left + surface.text_width(&interval_text[..caret], field_font);
                 surface.fill(
                     RECT {
                         left: caret_x,
@@ -382,12 +395,7 @@ pub fn paint(app: &mut RamViewApp, surface: &Surface) {
         let fraction = ((value - minimum) / (maximum - minimum)).clamp(0.0, 1.0) as f32;
 
         let track = slider_track(scale, &geo.body, geo.content_top, index);
-        surface.round_rect(
-            track,
-            s(scale, 2.0),
-            Some(over(CARD, WHITE, 0x25)),
-            None,
-        );
+        surface.round_rect(track, s(scale, 2.0), Some(over(CARD, WHITE, 0x25)), None);
 
         let filled_width = ((track.right - track.left) as f32 * fraction) as i32;
         if filled_width > 0 {
@@ -444,11 +452,7 @@ pub fn paint(app: &mut RamViewApp, surface: &Surface) {
     }
 
     let check_labels = [
-        tr(
-            lang,
-            "Always on Top (HUD Overlay)",
-            "窗口置顶（HUD 悬浮）",
-        ),
+        tr(lang, "Always on Top (HUD Overlay)", "窗口置顶（HUD 悬浮）"),
         tr(
             lang,
             "Click-Through Mode (Pass clicks through overlay)",
@@ -469,11 +473,7 @@ pub fn paint(app: &mut RamViewApp, surface: &Surface) {
             "Show Windows System Processes",
             "显示 Windows 系统进程",
         ),
-        tr(
-            lang,
-            "Start Automatically with Windows",
-            "开机自动启动",
-        ),
+        tr(lang, "Start Automatically with Windows", "开机自动启动"),
     ];
     let check_values = [
         app.settings_form.always_on_top,
@@ -742,10 +742,7 @@ pub fn paint(app: &mut RamViewApp, surface: &Surface) {
     // Language switch: applied immediately, persisted with Save.
     let language_font = app.fonts.get(11.0, false);
     let mut language_left = geo.footer.left;
-    let language_options = [
-        (Language::Chinese, "中文"),
-        (Language::English, "English"),
-    ];
+    let language_options = [(Language::Chinese, "中文"), (Language::English, "English")];
     for (index, (language, label)) in language_options.into_iter().enumerate() {
         let chip_width = surface.text_width(label, language_font) + s(scale, 18.0);
         let chip = RECT {
@@ -878,7 +875,9 @@ fn paint_sponsor_popup(
         TextOpts::centered(false),
     );
 
-    let plate_size = s(216.0).min(card_width - s(32.0)).min(card_height - s(164.0));
+    let plate_size = s(216.0)
+        .min(card_width - s(32.0))
+        .min(card_height - s(164.0));
     let plate = RECT {
         left: (card.left + card.right - plate_size) / 2,
         top: card.top + s(72.0),
@@ -897,7 +896,8 @@ fn paint_sponsor_popup(
         right: plate.right - s(8.0),
         bottom: plate.bottom - s(8.0),
     };
-    app.icons.draw(surface, "sponsor_qr", Some(SPONSOR_QR_PNG), qr_rect, 255);
+    app.icons
+        .draw(surface, "sponsor_qr", Some(SPONSOR_QR_PNG), qr_rect, 255);
 
     surface.text(
         tr(
@@ -932,7 +932,13 @@ fn paint_sponsor_popup(
         Some(over(ACCENT, WHITE, if close_hovered { 46 } else { 0 })),
         Some(ACCENT_LIGHT),
     );
-    surface.text(close_label, close, close_font, WHITE, TextOpts::centered(false));
+    surface.text(
+        close_label,
+        close,
+        close_font,
+        WHITE,
+        TextOpts::centered(false),
+    );
     app.settings_hits.push(HitRegion {
         rect: close,
         id: HitId::SettingsSponsorClose,

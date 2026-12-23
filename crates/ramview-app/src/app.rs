@@ -34,8 +34,8 @@ use windows::Win32::UI::HiDpi::{
     GetDpiForWindow, SetProcessDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2,
 };
 use windows::Win32::UI::Input::Ime::{
-    ImmGetCompositionStringW, ImmGetContext, ImmReleaseContext, ImmSetCompositionWindow,
-    COMPOSITIONFORM, CFS_POINT, GCS_COMPSTR, GCS_RESULTSTR, IME_COMPOSITION_STRING,
+    ImmGetCompositionStringW, ImmGetContext, ImmReleaseContext, ImmSetCompositionWindow, CFS_POINT,
+    COMPOSITIONFORM, GCS_COMPSTR, GCS_RESULTSTR, IME_COMPOSITION_STRING,
 };
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     GetKeyState, ReleaseCapture, SetCapture, SetFocus, TrackMouseEvent, TME_LEAVE, TRACKMOUSEEVENT,
@@ -1073,11 +1073,7 @@ impl RamViewApp {
         x = x.clamp(0, (screen_width - width).max(0));
         y = y.clamp(0, (screen_height - height).max(0));
 
-        let title = native_wide(tr(
-            self.vm.language,
-            "Support Developer",
-            "支持开发者",
-        ));
+        let title = native_wide(tr(self.vm.language, "Support Developer", "支持开发者"));
         let hwnd = CreateWindowExW(
             WINDOW_EX_STYLE(0),
             class_name,
@@ -1192,11 +1188,7 @@ impl RamViewApp {
         let screen_width = GetSystemMetrics(SM_CXSCREEN);
         let screen_height = GetSystemMetrics(SM_CYSCREEN);
 
-        let title = native_wide(tr(
-            self.vm.language,
-            "RAM View — Settings",
-            "RAM View — 设置",
-        ));
+        let title = native_wide(&settings_window_title(self.vm.language));
         let hwnd = CreateWindowExW(
             WINDOW_EX_STYLE(0),
             class_name,
@@ -1296,15 +1288,8 @@ impl RamViewApp {
         self.invalidate();
         if !self.settings_hwnd.is_invalid() {
             unsafe {
-                let title = native_wide(tr(
-                    language,
-                    "RAM View — Settings",
-                    "RAM View — 设置",
-                ));
-                let _ = SetWindowTextW(
-                    self.settings_hwnd,
-                    PCWSTR::from_raw(title.as_ptr()),
-                );
+                let title = native_wide(&settings_window_title(language));
+                let _ = SetWindowTextW(self.settings_hwnd, PCWSTR::from_raw(title.as_ptr()));
                 let _ = InvalidateRect(self.settings_hwnd, None, false);
             }
         }
@@ -1486,9 +1471,9 @@ impl RamViewApp {
 
     fn request_terminate(&mut self, process: ProcessMemoryInfo) {
         let language = self.vm.language;
-        if let Err(reason) =
-            self.terminator
-                .can_terminate(process.process_id, &process.process_name)
+        if let Err(reason) = self
+            .terminator
+            .can_terminate(process.process_id, &process.process_name)
         {
             let message = match language {
                 Language::Chinese => format!(
@@ -1515,11 +1500,7 @@ impl RamViewApp {
             ),
         };
         let message = native_wide(&message);
-        let title = native_wide(tr(
-            language,
-            "End Process Confirmation",
-            "结束进程确认",
-        ));
+        let title = native_wide(tr(language, "End Process Confirmation", "结束进程确认"));
 
         let answer = unsafe {
             MessageBoxW(
@@ -1696,7 +1677,12 @@ impl RamViewApp {
                     let _ = SetCapture(hwnd);
                 } else if !self.vm.lock_position {
                     let _ = ReleaseCapture();
-                    let _ = SendMessageW(hwnd, WM_NCLBUTTONDOWN, WPARAM(HTCAPTION as usize), LPARAM(0));
+                    let _ = SendMessageW(
+                        hwnd,
+                        WM_NCLBUTTONDOWN,
+                        WPARAM(HTCAPTION as usize),
+                        LPARAM(0),
+                    );
                 }
                 Some(LRESULT(0))
             }
@@ -1726,7 +1712,7 @@ impl RamViewApp {
                 if hit_code == HTCLIENT as u16 {
                     let over_search = cursor_client_point(hwnd)
                         .zip(self.search.box_rect)
-                        .map_or(false, |(point, rect)| contains(&rect, point.x, point.y));
+                        .is_some_and(|(point, rect)| contains(&rect, point.x, point.y));
                     let cursor = if over_search {
                         text_field_cursor()
                     } else if self.hover.is_some() {
@@ -1747,8 +1733,7 @@ impl RamViewApp {
                         let mut repaint = self.treemap.update(self.now());
                         if !self.tooltip_visible {
                             if let Some(hit) = &self.hover {
-                                if has_tooltip(hit)
-                                    && self.hover_since.elapsed().as_millis() >= 400
+                                if has_tooltip(hit) && self.hover_since.elapsed().as_millis() >= 400
                                 {
                                     self.tooltip_visible = true;
                                     repaint = true;
@@ -1814,9 +1799,7 @@ impl RamViewApp {
                             changed = self.search.delete_selection();
                         }
                         KEY_V if control => {
-                            if let Some(text) =
-                                ramview_platform::clipboard::get_text(self.hwnd)
-                            {
+                            if let Some(text) = ramview_platform::clipboard::get_text(self.hwnd) {
                                 self.search.insert(&text);
                                 changed = true;
                             }
@@ -1884,8 +1867,7 @@ impl RamViewApp {
                 let info = &mut *(lparam.0 as *mut MINMAXINFO);
                 let compact = self.vm.app_mode == APP_MODE_COMPACT_STRIP;
                 info.ptMinTrackSize.x = (340.0 * self.scale) as i32;
-                info.ptMinTrackSize.y =
-                    ((if compact { 60.0 } else { 180.0 }) * self.scale) as i32;
+                info.ptMinTrackSize.y = ((if compact { 60.0 } else { 180.0 }) * self.scale) as i32;
                 Some(LRESULT(0))
             }
             WM_CLOSE => {
@@ -1956,7 +1938,7 @@ impl RamViewApp {
                 let hit = hit_test(&self.settings_hits, x, y);
                 let over_interval = hit
                     .as_ref()
-                    .map_or(false, |id| matches!(id, HitId::SettingsInterval));
+                    .is_some_and(|id| matches!(id, HitId::SettingsInterval));
                 if over_interval {
                     self.settings_interval.focused = true;
                     self.settings_interval.anchor = None;
@@ -1996,11 +1978,9 @@ impl RamViewApp {
                 if self.settings_interval.focused {
                     if let Some(character) = char::from_u32(wparam.0 as u32) {
                         let acceptable = character.is_ascii_digit()
-                            || (character == '.'
-                                && !self.settings_interval.text.contains('.'));
+                            || (character == '.' && !self.settings_interval.text.contains('.'));
                         if acceptable {
-                            let replaces_selection =
-                                self.settings_interval.selection().is_some();
+                            let replaces_selection = self.settings_interval.selection().is_some();
                             if replaces_selection || self.settings_interval.text.len() < 6 {
                                 self.settings_interval.insert(&character.to_string());
                                 self.interval_changed();
@@ -2040,9 +2020,8 @@ impl RamViewApp {
                             }
                         }
                         VK_ESCAPE => {
-                            self.settings_interval.text = settings_window::format_seconds(
-                                self.settings_form.refresh_seconds,
-                            );
+                            self.settings_interval.text =
+                                settings_window::format_seconds(self.settings_form.refresh_seconds);
                             self.settings_interval.caret = self.settings_interval.text.len();
                             self.settings_interval.anchor = None;
                             self.settings_interval.focused = false;
@@ -2248,6 +2227,15 @@ impl RamViewApp {
     }
 }
 
+/// Settings window caption with the version compiled into the binary.
+fn settings_window_title(language: Language) -> String {
+    let version = env!("CARGO_PKG_VERSION");
+    match language {
+        Language::Chinese => format!("RAM View v{version} — 设置"),
+        Language::English => format!("RAM View v{version} — Settings"),
+    }
+}
+
 fn has_tooltip(id: &HitId) -> bool {
     matches!(
         id,
@@ -2302,7 +2290,7 @@ fn try_round_window(hwnd: HWND) -> bool {
 fn acquire_single_instance() -> Option<HANDLE> {
     let name = native_wide(SINGLE_INSTANCE_MUTEX);
     unsafe {
-        let _ = SetLastError(ERROR_SUCCESS);
+        SetLastError(ERROR_SUCCESS);
         match CreateMutexW(None, false, PCWSTR::from_raw(name.as_ptr())) {
             Ok(handle) => {
                 if GetLastError() == ERROR_ALREADY_EXISTS {

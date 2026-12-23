@@ -100,13 +100,7 @@ pub fn paint(app: &mut RamViewApp, surface: &Surface) {
     }
 }
 
-fn paint_choices(
-    app: &mut RamViewApp,
-    surface: &Surface,
-    lang: Language,
-    pad: i32,
-    width: i32,
-) {
+fn paint_choices(app: &mut RamViewApp, surface: &Surface, lang: Language, pad: i32, width: i32) {
     let scale = app.scale;
     let s = |dip: f32| s(scale, dip);
 
@@ -138,11 +132,7 @@ fn paint_choices(
                 "Original author · Ahmadhassan806",
                 "原作者 · Ahmadhassan806",
             ),
-            tr(
-                lang,
-                "Creator of the original RAMView",
-                "原版 RAMView 作者",
-            ),
+            tr(lang, "Creator of the original RAMView", "原版 RAMView 作者"),
             tr(lang, "Visit website", "前往网站"),
             false,
         ),
@@ -163,9 +153,7 @@ fn paint_choices(
         ),
     ];
 
-    for (index, (id, title, description, action, primary)) in
-        options.into_iter().enumerate()
-    {
+    for (index, (id, title, description, action, primary)) in options.into_iter().enumerate() {
         let top = first_top + (card_height + gap) * index as i32;
         let card = RECT {
             left: pad,
@@ -332,13 +320,8 @@ fn paint_qr(
         right: plate.right - s(8.0),
         bottom: plate.bottom - s(8.0),
     };
-    app.icons.draw(
-        surface,
-        "sponsor_qr",
-        Some(SPONSOR_QR_PNG),
-        qr_rect,
-        255,
-    );
+    app.icons
+        .draw(surface, "sponsor_qr", Some(SPONSOR_QR_PNG), qr_rect, 255);
 
     surface.text(
         tr(

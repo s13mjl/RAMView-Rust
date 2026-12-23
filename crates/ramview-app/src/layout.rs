@@ -9,13 +9,7 @@ pub struct Layout {
 
 /// Mirrors the XAML grid: 14px shell padding, 32px header, 10px gap,
 /// optional 21px ghost banner, star-sized center, 22px bottom row.
-pub fn compute(
-    width: i32,
-    height: i32,
-    scale: f32,
-    compact: bool,
-    click_through: bool,
-) -> Layout {
+pub fn compute(width: i32, height: i32, scale: f32, compact: bool, click_through: bool) -> Layout {
     let px = |dip: f32| -> i32 { (dip * scale).round() as i32 };
 
     let pad = px(14.0);

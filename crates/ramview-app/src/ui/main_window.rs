@@ -1,8 +1,6 @@
 use ramview_core::algorithms::TreemapRectangle;
 use ramview_core::i18n::{tr, Language};
-use ramview_core::models::{
-    ProcessMemoryInfo, SystemMemoryVisualState, APP_MODE_COMPACT_STRIP,
-};
+use ramview_core::models::{ProcessMemoryInfo, SystemMemoryVisualState, APP_MODE_COMPACT_STRIP};
 use windows::Win32::Foundation::{POINT, RECT};
 use windows::Win32::UI::WindowsAndMessaging::IsZoomed;
 
@@ -14,9 +12,9 @@ use crate::render::{
     AMBER_BORDER, CHIP_BLUE, DANGER, GREEN, HUD, SKY, TEXT_MUTED, TEXT_MUTED_2, TEXT_PRIMARY,
     TEXT_SECONDARY, WHITE,
 };
+use crate::search::SearchField;
 use crate::treemap::{key_for, AnimatedTreemap};
 use crate::viewmodel::MainViewModel;
-use crate::search::SearchField;
 
 pub struct PaintCtx<'a> {
     pub surface: &'a Surface,
@@ -175,9 +173,7 @@ fn paint_header(ctx: &mut PaintCtx, layout: &layout::Layout) {
         .snapshot
         .as_ref()
         .map(|snapshot| snapshot.summary_text())
-        .unwrap_or_else(|| {
-            tr(vm.language, "Scanning RAM...", "正在扫描内存...").to_string()
-        });
+        .unwrap_or_else(|| tr(vm.language, "Scanning RAM...", "正在扫描内存...").to_string());
     let usage = vm
         .snapshot
         .as_ref()
@@ -540,6 +536,7 @@ fn paint_search_icon(surface: &Surface, scale: f32, left: i32, center_y: i32, co
     );
 }
 
+#[allow(clippy::too_many_arguments)]
 fn paint_search_field(
     surface: &Surface,
     fonts: &mut FontCache,
@@ -584,8 +581,7 @@ fn paint_search_field(
 
     let text_width = surface.text_width(&search.text, font);
     let composition_width = surface.text_width(&search.composition, font);
-    let caret_offset =
-        surface.text_width(&search.text[..search.caret], font) + composition_width;
+    let caret_offset = surface.text_width(&search.text[..search.caret], font) + composition_width;
 
     let max_scroll = (text_width + composition_width - area_width).max(0);
     if caret_offset - search.scroll > area_width {
@@ -612,7 +608,8 @@ fn paint_search_field(
         );
     } else {
         if let Some((start, end)) = search.selection() {
-            let start_x = text_left - search.scroll + surface.text_width(&search.text[..start], font);
+            let start_x =
+                text_left - search.scroll + surface.text_width(&search.text[..start], font);
             let end_x = text_left - search.scroll + surface.text_width(&search.text[..end], font);
             surface.fill(
                 RECT {
@@ -732,8 +729,7 @@ fn wrap_text(
         remaining = &remaining[take..];
 
         if lines.len() + 1 == max_lines && !remaining.is_empty() {
-            while !line.is_empty()
-                && surface.text_width(&format!("{}…", line), font) > max_width
+            while !line.is_empty() && surface.text_width(&format!("{}…", line), font) > max_width
             {
                 line.pop();
             }
@@ -1160,7 +1156,9 @@ fn paint_strip(ctx: &mut PaintCtx, canvas: RECT) {
                 left: rect.left + scale_px(scale, 6.0),
                 top: rect.top + (item_height - scale_px(scale, 14.0)) / 2,
                 right: rect.left + scale_px(scale, 20.0),
-                bottom: rect.top + (item_height - scale_px(scale, 14.0)) / 2 + scale_px(scale, 14.0),
+                bottom: rect.top
+                    + (item_height - scale_px(scale, 14.0)) / 2
+                    + scale_px(scale, 14.0),
             };
             icons.draw(
                 surface,
@@ -1186,7 +1184,10 @@ fn paint_strip(ctx: &mut PaintCtx, canvas: RECT) {
             surface.text(
                 &process.formatted_memory(),
                 RECT {
-                    left: icon_rect.right + scale_px(scale, 4.0) + name_width + scale_px(scale, 5.0),
+                    left: icon_rect.right
+                        + scale_px(scale, 4.0)
+                        + name_width
+                        + scale_px(scale, 5.0),
                     top: text_top,
                     right: rect.right,
                     bottom: rect.bottom,
@@ -1346,13 +1347,7 @@ fn paint_bottom(ctx: &mut PaintCtx, rect: RECT) {
         surface.round_rect(toggle, s(5.0), Some(fill), Some(border));
 
         match kind {
-            0 => surface.text(
-                label,
-                toggle,
-                toggle_font,
-                color,
-                TextOpts::centered(false),
-            ),
+            0 => surface.text(label, toggle, toggle_font, color, TextOpts::centered(false)),
             1 => {
                 let icon_font = fonts.get_icon(11.0);
                 surface.text(
@@ -1380,13 +1375,7 @@ fn paint_bottom(ctx: &mut PaintCtx, rect: RECT) {
                     TextOpts::left(false),
                 );
             }
-            2 => surface.text(
-                label,
-                toggle,
-                toggle_font,
-                color,
-                TextOpts::centered(false),
-            ),
+            2 => surface.text(label, toggle, toggle_font, color, TextOpts::centered(false)),
             _ => {
                 let icon_font = fonts.get_icon(11.0);
                 surface.text(
@@ -1534,7 +1523,14 @@ fn paint_detail_modal(ctx: &mut PaintCtx, canvas: RECT) {
         bottom: inner.top + s(26.0),
     };
     let close_hovered = ctx.hover.as_ref() == Some(&HitId::ModalClose);
-    paint_glass_on(ctx.surface, ctx.scale, close_button, card_bg, close_hovered, false);
+    paint_glass_on(
+        ctx.surface,
+        ctx.scale,
+        close_button,
+        card_bg,
+        close_hovered,
+        false,
+    );
     paint_close_icon(ctx.surface, ctx.scale, close_button);
     ctx.hits.push(HitRegion {
         rect: close_button,
@@ -1617,13 +1613,7 @@ fn paint_detail_modal(ctx: &mut PaintCtx, canvas: RECT) {
         let path_font = ctx.fonts.get(11.0, false);
         let path_label = tr(lang, "Path:", "路径：");
         let path_left = row_left + ctx.surface.text_width(path_label, path_font) + s(6.0);
-        let lines = wrap_text(
-            ctx.surface,
-            path,
-            path_font,
-            row_right - path_left,
-            2,
-        );
+        let lines = wrap_text(ctx.surface, path, path_font, row_right - path_left, 2);
 
         ctx.surface.text(
             path_label,
@@ -1674,8 +1664,13 @@ fn paint_detail_modal(ctx: &mut PaintCtx, canvas: RECT) {
         Some(over(card_bg, DANGER, if end_hovered { 0x70 } else { 0x50 })),
         Some(DANGER),
     );
-    ctx.surface
-        .text(end_label, end_rect, action_font, WHITE, TextOpts::centered(false));
+    ctx.surface.text(
+        end_label,
+        end_rect,
+        action_font,
+        WHITE,
+        TextOpts::centered(false),
+    );
     ctx.hits.push(HitRegion {
         rect: end_rect,
         id: HitId::ModalEnd,
@@ -1690,9 +1685,21 @@ fn paint_detail_modal(ctx: &mut PaintCtx, canvas: RECT) {
         bottom: actions_top + s(26.0),
     };
     let copy_hovered = ctx.hover.as_ref() == Some(&HitId::ModalCopy);
-    paint_glass_on(ctx.surface, ctx.scale, copy_rect, card_bg, copy_hovered, false);
-    ctx.surface
-        .text(copy_label, copy_rect, action_font, TEXT_PRIMARY, TextOpts::centered(false));
+    paint_glass_on(
+        ctx.surface,
+        ctx.scale,
+        copy_rect,
+        card_bg,
+        copy_hovered,
+        false,
+    );
+    ctx.surface.text(
+        copy_label,
+        copy_rect,
+        action_font,
+        TEXT_PRIMARY,
+        TextOpts::centered(false),
+    );
     ctx.hits.push(HitRegion {
         rect: copy_rect,
         id: HitId::ModalCopy,
@@ -1708,7 +1715,14 @@ fn paint_detail_modal(ctx: &mut PaintCtx, canvas: RECT) {
             bottom: actions_top + s(26.0),
         };
         let open_hovered = ctx.hover.as_ref() == Some(&HitId::ModalOpen);
-        paint_glass_on(ctx.surface, ctx.scale, open_rect, card_bg, open_hovered, false);
+        paint_glass_on(
+            ctx.surface,
+            ctx.scale,
+            open_rect,
+            card_bg,
+            open_hovered,
+            false,
+        );
         ctx.surface.text(
             open_label,
             open_rect,
@@ -1958,11 +1972,8 @@ mod render_probe {
             (0..count)
                 .map(|i| {
                     let mb = 4096 - (i as i64 * (4096 / count as i64).max(1));
-                    let mut process = ProcessMemoryInfo::new(
-                        i as u32,
-                        format!("process{i}"),
-                        mb * 1024 * 1024,
-                    );
+                    let mut process =
+                        ProcessMemoryInfo::new(i as u32, format!("process{i}"), mb * 1024 * 1024);
                     process.percentage_of_tracked = mb as f64 / 90_000.0 * 100.0;
                     process
                 })

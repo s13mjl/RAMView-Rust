@@ -18,9 +18,11 @@ pub fn from_wide(buf: &[u16]) -> String {
 
 /// Truncates like C# `value.Substring(0, max)` in UTF-16 code units.
 pub fn truncate_utf16(value: &str, max: usize) -> String {
-    value.encode_utf16().take(max).map(|c| {
-        char::from_u32(c as u32).unwrap_or('\u{fffd}')
-    }).collect()
+    value
+        .encode_utf16()
+        .take(max)
+        .map(|c| char::from_u32(c as u32).unwrap_or('\u{fffd}'))
+        .collect()
 }
 
 /// Copies a string into a fixed-size NUL-terminated UTF-16 destination buffer.
@@ -28,7 +30,11 @@ pub fn copy_wide(dst: &mut [u16], value: &str) {
     for slot in dst.iter_mut() {
         *slot = 0;
     }
-    for (i, unit) in value.encode_utf16().take(dst.len().saturating_sub(1)).enumerate() {
+    for (i, unit) in value
+        .encode_utf16()
+        .take(dst.len().saturating_sub(1))
+        .enumerate()
+    {
         dst[i] = unit;
     }
 }

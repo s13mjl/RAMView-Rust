@@ -4,8 +4,8 @@ use ramview_core::algorithms::{SquarifiedTreemap, TreemapRectangle};
 use ramview_core::i18n::{tr, Language};
 use ramview_core::memory_calculator::MemoryCalculator;
 use ramview_core::models::{
-    AppSettings, MemorySnapshot, ProcessMemoryInfo, SystemMemoryVisualState, APP_MODE_COMPACT_STRIP,
-    APP_MODE_OVERLAY,
+    AppSettings, MemorySnapshot, ProcessMemoryInfo, SystemMemoryVisualState,
+    APP_MODE_COMPACT_STRIP, APP_MODE_OVERLAY,
 };
 
 /// 1:1 port of RAMView.Core.ViewModels.MainViewModel state and layout rules.
@@ -166,7 +166,5 @@ pub fn contains_ignore_case(haystack: &str, needle: &str) -> bool {
     if needle.is_empty() {
         return true;
     }
-    haystack
-        .to_lowercase()
-        .contains(&needle.to_lowercase())
+    haystack.to_lowercase().contains(&needle.to_lowercase())
 }

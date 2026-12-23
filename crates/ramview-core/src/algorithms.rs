@@ -149,10 +149,7 @@ fn worst_aspect_ratio(row: &[LayoutItem], side_length: f64) -> f64 {
         return f64::INFINITY;
     }
 
-    let max_area = row
-        .iter()
-        .map(|x| x.area)
-        .fold(f64::NEG_INFINITY, f64::max);
+    let max_area = row.iter().map(|x| x.area).fold(f64::NEG_INFINITY, f64::max);
     let min_area = row.iter().map(|x| x.area).fold(f64::INFINITY, f64::min);
 
     let side_sq = side_length * side_length;

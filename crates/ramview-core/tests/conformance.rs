@@ -43,8 +43,11 @@ mod memory_calculator_tests {
             process(3, "OtherApp", 500 * 1024 * 1024),
         ];
 
-        let weights =
-            MemoryCalculator::calculate_layout_weights(&processes, 20 * 1024 * 1024, max_share_ratio);
+        let weights = MemoryCalculator::calculate_layout_weights(
+            &processes,
+            20 * 1024 * 1024,
+            max_share_ratio,
+        );
 
         let total: f64 = weights.iter().map(|(_, weight)| *weight).sum();
         let dominant = weights
@@ -67,7 +70,8 @@ mod memory_calculator_tests {
             process(3, "Gamma", 500 * 1024 * 1024),
         ];
 
-        let weights = MemoryCalculator::calculate_layout_weights(&processes, 20 * 1024 * 1024, 0.60);
+        let weights =
+            MemoryCalculator::calculate_layout_weights(&processes, 20 * 1024 * 1024, 0.60);
 
         assert_eq!(weights[0].0.process_name, "Gamma");
         assert_eq!(weights[1].0.process_name, "Alpha");
@@ -193,7 +197,10 @@ mod process_terminator_tests {
 
         for (pid, name) in cases {
             let result = can_terminate(pid, name);
-            assert!(result.is_err(), "Process '{name}' with PID {pid} must be protected.");
+            assert!(
+                result.is_err(),
+                "Process '{name}' with PID {pid} must be protected."
+            );
             let reason = result.unwrap_err();
             assert!(!reason.is_empty());
             assert!(reason.contains("protected Windows core process"));
@@ -210,7 +217,10 @@ mod process_terminator_tests {
 
         for (pid, name) in cases {
             let result = can_terminate(pid, name);
-            assert!(result.is_ok(), "User process '{name}' should be allowed to terminate.");
+            assert!(
+                result.is_ok(),
+                "User process '{name}' should be allowed to terminate."
+            );
             assert_eq!(result.unwrap(), ());
         }
     }
@@ -269,7 +279,9 @@ mod formatting_and_filter_tests {
     #[test]
     fn highest_filter_keeps_top_25() {
         let processes: Vec<ProcessMemoryInfo> = (0..40)
-            .map(|index| ProcessMemoryInfo::new(index, format!("p{index}"), (index as i64 + 1) * 1024))
+            .map(|index| {
+                ProcessMemoryInfo::new(index, format!("p{index}"), (index as i64 + 1) * 1024)
+            })
             .collect();
 
         let filtered = apply_filter(processes, "Highest");

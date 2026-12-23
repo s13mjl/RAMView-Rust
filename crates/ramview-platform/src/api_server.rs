@@ -51,9 +51,9 @@ impl SharedSnapshot {
             self.processes
                 .iter()
                 .map(|info| {
-                    info.icon_png_bytes.as_ref().map(|bytes| {
-                        base64::engine::general_purpose::STANDARD.encode(&bytes[..])
-                    })
+                    info.icon_png_bytes
+                        .as_ref()
+                        .map(|bytes| base64::engine::general_purpose::STANDARD.encode(&bytes[..]))
                 })
                 .collect()
         })
@@ -174,10 +174,7 @@ impl LocalApiServer {
         let mut bound = Vec::new();
         let mut bound_port = port;
 
-        let enabled = policy
-            .lock()
-            .map(|policy| policy.enabled)
-            .unwrap_or(true);
+        let enabled = policy.lock().map(|policy| policy.enabled).unwrap_or(true);
         if enabled {
             // Bind IPv4 first so an ephemeral port (0) is resolved once and reused for IPv6.
             let mut listeners = Vec::new();
@@ -234,18 +231,10 @@ impl LocalApiServer {
                                 std::thread::spawn(move || {
                                     let _guard = guard;
                                     let _ = stream.set_nonblocking(false);
-                                    let _ = stream
-                                        .set_read_timeout(Some(Duration::from_secs(10)));
-                                    let _ = stream
-                                        .set_write_timeout(Some(Duration::from_secs(30)));
+                                    let _ = stream.set_read_timeout(Some(Duration::from_secs(10)));
+                                    let _ = stream.set_write_timeout(Some(Duration::from_secs(30)));
                                     handle_connection(
-                                        stream,
-                                        &ram,
-                                        &monitor,
-                                        &term,
-                                        &cache,
-                                        bound_port,
-                                        &policy,
+                                        stream, &ram, &monitor, &term, &cache, bound_port, &policy,
                                     );
                                 });
                             }
@@ -507,7 +496,11 @@ fn host_allowed(host: &str, port: u16) -> bool {
 }
 
 fn method_not_allowed(allow: &str) -> HttpResponse {
-    let mut response = json_error(405, "Method Not Allowed", "Method not allowed for this endpoint");
+    let mut response = json_error(
+        405,
+        "Method Not Allowed",
+        "Method not allowed for this endpoint",
+    );
     response
         .extra_headers
         .push(("Allow".to_string(), allow.to_string()));
@@ -548,7 +541,10 @@ fn route(
             if request.method != "POST" {
                 return method_not_allowed("POST, OPTIONS").without_cors();
             }
-            let policy = policy.lock().map(|policy| policy.clone()).unwrap_or_default();
+            let policy = policy
+                .lock()
+                .map(|policy| policy.clone())
+                .unwrap_or_default();
             if !policy.allow_remote_kill {
                 return json_error(
                     403,
@@ -603,11 +599,9 @@ fn handle_snapshot(
 ) -> HttpResponse {
     // Reuse the poll worker's latest snapshot; only fall back to a direct
     // enumeration if no poll has completed yet (first ~150 ms after startup).
-    let cached = cache
-        .read()
-        .ok()
-        .and_then(|guard| guard.clone());
-    let shared = cached.unwrap_or_else(|| Arc::new(build_fallback_snapshot(ram_monitor, process_monitor)));
+    let cached = cache.read().ok().and_then(|guard| guard.clone());
+    let shared =
+        cached.unwrap_or_else(|| Arc::new(build_fallback_snapshot(ram_monitor, process_monitor)));
 
     let etag = format!("\"{}\"", shared.snapshot.timestamp.timestamp_millis());
     if let Some(if_none_match) = request.header("if-none-match") {

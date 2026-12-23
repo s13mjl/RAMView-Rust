@@ -95,8 +95,8 @@ pub fn apply_filter(list: Vec<ProcessMemoryInfo>, filter: &str) -> Vec<ProcessMe
 }
 
 pub fn sort_by_working_set_desc(list: &mut [ProcessMemoryInfo]) {
-    // slice::sort_by is stable, matching LINQ's OrderByDescending stability.
-    list.sort_by(|a, b| b.working_set64.cmp(&a.working_set64));
+    // slice::sort_by_key is stable, matching LINQ's OrderByDescending stability.
+    list.sort_by_key(|item| std::cmp::Reverse(item.working_set64));
 }
 
 /// Computes totalTrackedMemory (§6) and assigns relative percentages & icons
@@ -108,21 +108,20 @@ where
     let total_tracked: i64 = list.iter().map(|x| x.working_set64).sum();
     let top_icon_count = list.len().min(50);
 
-    for i in 0..list.len() {
-        let percentage = if total_tracked > 0 {
-            (list[i].working_set64 as f64 / total_tracked as f64) * 100.0
+    for item in list.iter_mut() {
+        item.percentage_of_tracked = if total_tracked > 0 {
+            (item.working_set64 as f64 / total_tracked as f64) * 100.0
         } else {
             0.0
         };
+    }
 
-        // Only extract icons for visible candidates (top 50) to keep polling under 15ms
-        let icon_bytes = if i < top_icon_count {
-            icon_for(&list[i])
-        } else {
-            None
-        };
-
-        list[i].percentage_of_tracked = percentage;
-        list[i].icon_png_bytes = icon_bytes;
+    // Only extract icons for visible candidates (top 50) to keep polling under 15ms
+    let (top, rest) = list.split_at_mut(top_icon_count);
+    for item in top {
+        item.icon_png_bytes = icon_for(item);
+    }
+    for item in rest {
+        item.icon_png_bytes = None;
     }
 }

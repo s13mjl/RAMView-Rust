@@ -1,18 +1,13 @@
 use serde::{Deserialize, Serialize};
 
 /// UI language, persisted with the BCP-47 tags System.Text.Json writes.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Language {
     #[serde(rename = "en-US")]
     English,
     #[serde(rename = "zh-CN")]
+    #[default]
     Chinese,
-}
-
-impl Default for Language {
-    fn default() -> Self {
-        Language::Chinese
-    }
 }
 
 impl Language {

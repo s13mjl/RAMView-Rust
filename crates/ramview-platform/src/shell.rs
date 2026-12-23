@@ -8,24 +8,26 @@ use ramview_core::hotkey::{parse_chord, MOD_NOREPEAT};
 use ramview_core::i18n::{tr, Language};
 use windows::core::PCWSTR;
 use windows::Win32::Foundation::{
-    CloseHandle, HANDLE, HINSTANCE, HWND, LPARAM, LRESULT, POINT, WPARAM, WAIT_OBJECT_0,
+    CloseHandle, HANDLE, HINSTANCE, HWND, LPARAM, LRESULT, POINT, WAIT_OBJECT_0, WPARAM,
 };
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::Threading::{CreateEventW, ResetEvent, SetEvent};
-use windows::Win32::UI::Input::KeyboardAndMouse::{RegisterHotKey, UnregisterHotKey, HOT_KEY_MODIFIERS};
+use windows::Win32::UI::Input::KeyboardAndMouse::{
+    RegisterHotKey, UnregisterHotKey, HOT_KEY_MODIFIERS,
+};
 use windows::Win32::UI::Shell::{
     Shell_NotifyIconW, NIF_ICON, NIF_INFO, NIF_MESSAGE, NIF_TIP, NIIF_INFO, NIM_ADD, NIM_DELETE,
     NIM_MODIFY, NOTIFYICONDATAW, NOTIFYICONDATAW_0,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     AppendMenuW, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DeleteMenu, DestroyMenu,
-    DestroyWindow, DispatchMessageW, GetCursorPos, LoadCursorW, LoadIconW, MF_BYPOSITION,
-    MF_SEPARATOR, MF_STRING,
-    MSG_WAIT_FOR_MULTIPLE_OBJECTS_EX_FLAGS, MsgWaitForMultipleObjectsEx, PM_REMOVE, PeekMessageW,
-    PostMessageW, PostQuitMessage, RegisterClassW, SetForegroundWindow, TrackPopupMenu,
-    TranslateMessage, HICON, HMENU, IDC_ARROW, IDI_APPLICATION, QS_ALLINPUT, TPM_BOTTOMALIGN,
-    TPM_LEFTALIGN, TPM_RETURNCMD, TPM_RIGHTBUTTON, WINDOW_EX_STYLE, WINDOW_STYLE, WNDCLASSW,
-    WM_APP, WM_DESTROY, WM_HOTKEY, WM_LBUTTONDBLCLK, WM_NULL, WM_QUIT, WM_RBUTTONUP,
+    DestroyWindow, DispatchMessageW, GetCursorPos, LoadCursorW, LoadIconW,
+    MsgWaitForMultipleObjectsEx, PeekMessageW, PostMessageW, PostQuitMessage, RegisterClassW,
+    SetForegroundWindow, TrackPopupMenu, TranslateMessage, HICON, HMENU, IDC_ARROW,
+    IDI_APPLICATION, MF_BYPOSITION, MF_SEPARATOR, MF_STRING,
+    MSG_WAIT_FOR_MULTIPLE_OBJECTS_EX_FLAGS, PM_REMOVE, QS_ALLINPUT, TPM_BOTTOMALIGN, TPM_LEFTALIGN,
+    TPM_RETURNCMD, TPM_RIGHTBUTTON, WINDOW_EX_STYLE, WINDOW_STYLE, WM_APP, WM_DESTROY, WM_HOTKEY,
+    WM_LBUTTONDBLCLK, WM_NULL, WM_QUIT, WM_RBUTTONUP, WNDCLASSW,
 };
 
 use crate::native::{copy_wide, pcwstr, truncate_utf16, wide};
@@ -110,7 +112,9 @@ impl ShellService {
         });
 
         // The thread reports whether RegisterHotKey succeeded before entering its loop.
-        let hotkey_ok = hotkey_rx.recv_timeout(Duration::from_secs(2)).unwrap_or(false);
+        let hotkey_ok = hotkey_rx
+            .recv_timeout(Duration::from_secs(2))
+            .unwrap_or(false);
 
         Self {
             command_tx,
@@ -153,9 +157,10 @@ impl ShellService {
     }
 
     pub fn show_balloon(&self, title: &str, text: &str) {
-        let _ = self
-            .command_tx
-            .send(ShellCommand::ShowBalloon(title.to_string(), text.to_string()));
+        let _ = self.command_tx.send(ShellCommand::ShowBalloon(
+            title.to_string(),
+            text.to_string(),
+        ));
         self.signal();
     }
 
@@ -199,11 +204,7 @@ fn populate_menu(menu: HMENU, language: Language) {
             (2, tr(language, "Compact Mode", "紧凑模式")),
             (
                 3,
-                tr(
-                    language,
-                    "Toggle Ghost (Click-Through)",
-                    "切换穿透模式",
-                ),
+                tr(language, "Toggle Ghost (Click-Through)", "切换穿透模式"),
             ),
             (4, tr(language, "Settings", "设置")),
             (5, tr(language, "Refresh", "刷新")),
@@ -267,14 +268,10 @@ fn run_shell_thread(
         };
 
         let icon = match GetModuleHandleW(None) {
-            Ok(module) => LoadIconW(
-                HINSTANCE(module.0),
-                PCWSTR::from_raw(1 as *const u16),
-            )
-            .or_else(|_| LoadIconW(None, IDI_APPLICATION))
-            .unwrap_or(HICON(std::ptr::null_mut())),
-            Err(_) => LoadIconW(None, IDI_APPLICATION)
+            Ok(module) => LoadIconW(HINSTANCE(module.0), PCWSTR::from_raw(1 as *const u16))
+                .or_else(|_| LoadIconW(None, IDI_APPLICATION))
                 .unwrap_or(HICON(std::ptr::null_mut())),
+            Err(_) => LoadIconW(None, IDI_APPLICATION).unwrap_or(HICON(std::ptr::null_mut())),
         };
 
         let mut icon_data = NOTIFYICONDATAW {
@@ -313,7 +310,8 @@ fn run_shell_thread(
         .is_ok();
         let _ = hotkey_tx.send(hotkey_ok);
 
-        let wake_event = CreateEventW(None, true, false, None).unwrap_or(HANDLE(std::ptr::null_mut()));
+        let wake_event =
+            CreateEventW(None, true, false, None).unwrap_or(HANDLE(std::ptr::null_mut()));
         wake_event_flag.store(wake_event.0 as isize, Ordering::Relaxed);
         let mut running = true;
 

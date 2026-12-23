@@ -90,11 +90,7 @@ fn collect_descendants(pid: u32, children: &HashMap<u32, Vec<u32>>, out: &mut Ve
 
 fn kill_one(process_id: u32) -> Result<(), TerminateOutcome> {
     unsafe {
-        let handle = match OpenProcess(
-            PROCESS_TERMINATE | PROCESS_SYNCHRONIZE,
-            false,
-            process_id,
-        ) {
+        let handle = match OpenProcess(PROCESS_TERMINATE | PROCESS_SYNCHRONIZE, false, process_id) {
             Ok(handle) => handle,
             Err(_) => {
                 let code = std::io::Error::last_os_error().raw_os_error().unwrap_or(0);

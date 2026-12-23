@@ -17,7 +17,10 @@ struct FindWindowState {
     hwnd: Option<HWND>,
 }
 
-unsafe extern "system" fn find_window_proc(hwnd: HWND, lparam: LPARAM) -> windows::Win32::Foundation::BOOL {
+unsafe extern "system" fn find_window_proc(
+    hwnd: HWND,
+    lparam: LPARAM,
+) -> windows::Win32::Foundation::BOOL {
     let state = &mut *(lparam.0 as *mut FindWindowState);
 
     let mut owner_pid = 0u32;

@@ -18,18 +18,20 @@ fn settings_service_saves_and_loads_round_trip() {
     let path = temp_path("roundtrip");
 
     let mut service = SettingsService::new(Some(path.clone()));
-    let mut settings = AppSettings::default();
-    settings.refresh_interval_ms = 750;
-    settings.is_grouped = false;
-    settings.always_on_top = true;
-    settings.click_through = true;
-    settings.window_opacity = 0.85;
-    settings.anti_dominance_max_area_share = 0.50;
-    settings.app_mode = "CompactStrip".to_string();
-    settings.overlay_left = 321.0;
-    settings.overlay_top = 123.0;
-    settings.overlay_width = 640.0;
-    settings.overlay_height = 120.0;
+    let settings = AppSettings {
+        refresh_interval_ms: 750,
+        is_grouped: false,
+        always_on_top: true,
+        click_through: true,
+        window_opacity: 0.85,
+        anti_dominance_max_area_share: 0.50,
+        app_mode: "CompactStrip".to_string(),
+        overlay_left: 321.0,
+        overlay_top: 123.0,
+        overlay_width: 640.0,
+        overlay_height: 120.0,
+        ..AppSettings::default()
+    };
 
     assert!(service.save_settings(settings));
 
@@ -61,8 +63,10 @@ fn settings_service_replace_overwrites_existing_file_atomically() {
     let mut service = SettingsService::new(Some(path.clone()));
 
     assert!(service.save_settings(AppSettings::default()));
-    let mut updated = AppSettings::default();
-    updated.refresh_interval_ms = 250;
+    let updated = AppSettings {
+        refresh_interval_ms: 250,
+        ..AppSettings::default()
+    };
     assert!(service.save_settings(updated));
 
     let mut loaded_service = SettingsService::new(Some(path.clone()));

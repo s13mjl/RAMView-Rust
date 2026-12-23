@@ -11,7 +11,10 @@ struct WindowSearch {
     main_window: Option<HWND>,
 }
 
-unsafe extern "system" fn enum_windows_proc(hwnd: HWND, lparam: LPARAM) -> windows::Win32::Foundation::BOOL {
+unsafe extern "system" fn enum_windows_proc(
+    hwnd: HWND,
+    lparam: LPARAM,
+) -> windows::Win32::Foundation::BOOL {
     let search = &mut *(lparam.0 as *mut WindowSearch);
 
     let mut owner_pid = 0u32;
@@ -41,7 +44,10 @@ pub fn main_windows_by_pid() -> HashMap<u32, HWND> {
         windows: HashMap<u32, HWND>,
     }
 
-    unsafe extern "system" fn collect_proc(hwnd: HWND, lparam: LPARAM) -> windows::Win32::Foundation::BOOL {
+    unsafe extern "system" fn collect_proc(
+        hwnd: HWND,
+        lparam: LPARAM,
+    ) -> windows::Win32::Foundation::BOOL {
         let collect = &mut *(lparam.0 as *mut Collect);
 
         let mut owner_pid = 0u32;
@@ -63,7 +69,10 @@ pub fn main_windows_by_pid() -> HashMap<u32, HWND> {
         windows: HashMap::new(),
     };
     unsafe {
-        let _ = EnumWindows(Some(collect_proc), LPARAM(&mut collect as *mut Collect as isize));
+        let _ = EnumWindows(
+            Some(collect_proc),
+            LPARAM(&mut collect as *mut Collect as isize),
+        );
     }
     collect.windows
 }

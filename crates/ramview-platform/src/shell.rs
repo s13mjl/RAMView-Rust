@@ -2,6 +2,7 @@ use std::sync::atomic::{AtomicIsize, Ordering};
 use std::sync::mpsc::{channel, Receiver, Sender, TryRecvError};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::thread::JoinHandle;
+use std::time::Duration;
 
 use ramview_core::hotkey::{parse_chord, MOD_NOREPEAT};
 use ramview_core::i18n::{tr, Language};
@@ -75,6 +76,7 @@ pub struct ShellService {
     handle: Option<JoinHandle<()>>,
     last_tooltip: Mutex<String>,
     wake_event: Arc<AtomicIsize>,
+    hotkey_ok: bool,
 }
 
 impl ShellService {
@@ -92,6 +94,7 @@ impl ShellService {
         let initial = truncate_utf16(initial_tooltip, 63);
         let chord = hotkey_chord.to_string();
         let wake_event = Arc::new(AtomicIsize::new(0));
+        let (hotkey_tx, hotkey_rx) = channel::<bool>();
 
         let thread_wake_event = wake_event.clone();
         let handle = std::thread::spawn(move || {
@@ -102,8 +105,12 @@ impl ShellService {
                 &chord,
                 language,
                 thread_wake_event,
+                hotkey_tx,
             );
         });
+
+        // The thread reports whether RegisterHotKey succeeded before entering its loop.
+        let hotkey_ok = hotkey_rx.recv_timeout(Duration::from_secs(2)).unwrap_or(false);
 
         Self {
             command_tx,
@@ -111,7 +118,13 @@ impl ShellService {
             handle: Some(handle),
             last_tooltip: Mutex::new(String::new()),
             wake_event,
+            hotkey_ok,
         }
+    }
+
+    /// False when RegisterHotKey failed (the chord is owned by another app).
+    pub fn hotkey_registered(&self) -> bool {
+        self.hotkey_ok
     }
 
     /// Signals the tray thread so queued commands are applied immediately.
@@ -212,6 +225,7 @@ fn run_shell_thread(
     hotkey_chord: &str,
     language: Language,
     wake_event_flag: Arc<AtomicIsize>,
+    hotkey_tx: Sender<bool>,
 ) {
     let _ = EVENT_TX.set(Mutex::new(event_tx));
 
@@ -290,12 +304,14 @@ fn run_shell_thread(
 
         // Global hotkey (Ctrl+Shift+R by default)
         let (modifiers, vk) = parse_chord(hotkey_chord);
-        let _ = RegisterHotKey(
+        let hotkey_ok = RegisterHotKey(
             hwnd,
             HOTKEY_ID,
             HOT_KEY_MODIFIERS(modifiers | MOD_NOREPEAT),
             vk,
-        );
+        )
+        .is_ok();
+        let _ = hotkey_tx.send(hotkey_ok);
 
         let wake_event = CreateEventW(None, true, false, None).unwrap_or(HANDLE(std::ptr::null_mut()));
         wake_event_flag.store(wake_event.0 as isize, Ordering::Relaxed);

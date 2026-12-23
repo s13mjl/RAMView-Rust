@@ -1,5 +1,5 @@
 use std::sync::atomic::{AtomicPtr, Ordering};
-use std::sync::{mpsc, Arc, Mutex};
+use std::sync::{mpsc, Arc, Mutex, OnceLock};
 use std::time::Instant;
 
 use ramview_core::i18n::{tr, Language};
@@ -15,7 +15,8 @@ use ramview_platform::terminator::ProcessTerminator;
 use ramview_platform::window;
 use windows::core::PCWSTR;
 use windows::Win32::Foundation::{
-    COLORREF, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM,
+    CloseHandle, GetLastError, SetLastError, COLORREF, ERROR_ALREADY_EXISTS, ERROR_SUCCESS, HANDLE,
+    HWND, LPARAM, LRESULT, POINT, RECT, WPARAM,
 };
 use windows::Win32::Graphics::Dwm::{
     DwmSetWindowAttribute, DWMWA_BORDER_COLOR, DWMWA_USE_IMMERSIVE_DARK_MODE,
@@ -26,6 +27,7 @@ use windows::Win32::Graphics::Gdi::{
     ScreenToClient, SetWindowRgn, UpdateWindow, HRGN, MONITOR_DEFAULTTONULL, PAINTSTRUCT,
 };
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows::Win32::System::Threading::CreateMutexW;
 use windows::Win32::UI::HiDpi::{
     GetDpiForWindow, SetProcessDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2,
 };
@@ -60,6 +62,8 @@ const TIMER_TICK: usize = 1;
 const MAIN_CLASS: &str = "RAMViewMainWindow";
 const SETTINGS_CLASS: &str = "RAMViewSettingsWindow";
 const SUPPORT_CLASS: &str = "RAMViewSupportWindow";
+const SINGLE_INSTANCE_MUTEX: &str = "Local\\RAMView.Rust.SingleInstance";
+const SHOW_MESSAGE_NAME: &str = "RAMView.Show";
 
 const VK_BACK: u32 = 0x08;
 const VK_RETURN: u32 = 0x0D;
@@ -219,6 +223,15 @@ impl RamViewApp {
         unsafe {
             let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
         }
+
+        // One HUD instance per session; a second launch surfaces the running window.
+        let _single_instance = match acquire_single_instance() {
+            Some(handle) => handle,
+            None => {
+                notify_existing_instance();
+                return Ok(());
+            }
+        };
 
         let instance = unsafe { GetModuleHandleW(None) }
             .map(|module| windows::Win32::Foundation::HINSTANCE(module.0))
@@ -510,6 +523,52 @@ impl RamViewApp {
             self.vm.language,
             waker,
         ));
+
+        self.report_startup_warnings();
+    }
+
+    /// Surfaces hotkey / API port failures that used to be swallowed silently.
+    fn report_startup_warnings(&self) {
+        let mut warnings: Vec<String> = Vec::new();
+        let language = self.vm.language;
+
+        if let Some(shell) = &self.shell {
+            if !shell.hotkey_registered() {
+                let chord = self.settings.current_settings().global_hotkey.clone();
+                warnings.push(match language {
+                    Language::Chinese => format!(
+                        "全局热键 {chord} 已被其它程序占用，热键暂不可用（可用托盘菜单操作）。"
+                    ),
+                    Language::English => format!(
+                        "Global hotkey {chord} is already in use by another app; the hotkey is disabled."
+                    ),
+                });
+            }
+        }
+
+        let api_enabled = self.settings.current_settings().local_api_enabled;
+        if let Some(server) = &self.api_server {
+            if api_enabled && server.bound_addresses().is_empty() {
+                let port = server.port();
+                warnings.push(match language {
+                    Language::Chinese => format!(
+                        "本地 API 端口 {port} 绑定失败（可能被其它程序占用），本地 API 不可用。"
+                    ),
+                    Language::English => format!(
+                        "Local API port {port} could not be bound; the local API is unavailable."
+                    ),
+                });
+            }
+        }
+
+        if !warnings.is_empty() {
+            if let Some(shell) = &self.shell {
+                shell.show_balloon(
+                    tr(language, "RAM View — Startup Notice", "RAM View — 启动提示"),
+                    &warnings.join(" "),
+                );
+            }
+        }
     }
 
     pub fn poll_config(&self) -> PollConfig {
@@ -1839,6 +1898,19 @@ impl RamViewApp {
                 let _ = SetTimer(hwnd, TIMER_TICK, 33, None);
                 Some(LRESULT(0))
             }
+            other if other == show_window_message() => {
+                unsafe {
+                    if IsIconic(hwnd).as_bool() {
+                        let _ = ShowWindow(hwnd, SW_RESTORE);
+                    } else {
+                        let _ = ShowWindow(hwnd, SW_SHOW);
+                    }
+                    let _ = SetForegroundWindow(hwnd);
+                }
+                self.window_hidden = false;
+                self.invalidate();
+                Some(LRESULT(0))
+            }
             _ => None,
         }
     }
@@ -2216,6 +2288,47 @@ fn try_round_window(hwnd: HWND) -> bool {
         }
 
         rounded
+    }
+}
+
+/// Acquires the per-session single-instance mutex; None when another instance owns it.
+fn acquire_single_instance() -> Option<HANDLE> {
+    let name = native_wide(SINGLE_INSTANCE_MUTEX);
+    unsafe {
+        let _ = SetLastError(ERROR_SUCCESS);
+        match CreateMutexW(None, false, PCWSTR::from_raw(name.as_ptr())) {
+            Ok(handle) => {
+                if GetLastError() == ERROR_ALREADY_EXISTS {
+                    let _ = CloseHandle(handle);
+                    None
+                } else {
+                    Some(handle)
+                }
+            }
+            // If the mutex cannot be created at all, do not block startup.
+            Err(_) => Some(HANDLE::default()),
+        }
+    }
+}
+
+fn show_window_message() -> u32 {
+    static MESSAGE: OnceLock<u32> = OnceLock::new();
+    *MESSAGE.get_or_init(|| unsafe {
+        let name = native_wide(SHOW_MESSAGE_NAME);
+        RegisterWindowMessageW(PCWSTR::from_raw(name.as_ptr()))
+    })
+}
+
+/// Asks the already running instance to show its HUD window.
+fn notify_existing_instance() {
+    let class = native_wide(MAIN_CLASS);
+    unsafe {
+        if let Ok(hwnd) = FindWindowW(PCWSTR::from_raw(class.as_ptr()), PCWSTR::null()) {
+            if !hwnd.is_invalid() {
+                let _ = PostMessageW(hwnd, show_window_message(), WPARAM(0), LPARAM(0));
+                let _ = SetForegroundWindow(hwnd);
+            }
+        }
     }
 }
 

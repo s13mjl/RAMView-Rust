@@ -74,7 +74,9 @@ impl SettingsService {
     }
 
     /// Saves settings with the same indented PascalCase JSON System.Text.Json writes.
-    pub fn save_settings(&mut self, settings: AppSettings) {
+    /// The file is replaced atomically via a temp file + rename; returns false on any failure.
+    #[must_use]
+    pub fn save_settings(&mut self, settings: AppSettings) -> bool {
         self.current_settings = settings;
 
         if let Some(dir) = self.settings_path.parent() {
@@ -83,8 +85,19 @@ impl SettingsService {
             }
         }
 
-        if let Ok(json) = serde_json::to_string_pretty(&self.current_settings) {
-            let _ = std::fs::write(&self.settings_path, json);
+        let Ok(json) = serde_json::to_string_pretty(&self.current_settings) else {
+            return false;
+        };
+
+        let temp_path = self.settings_path.with_extension("json.tmp");
+        if std::fs::write(&temp_path, json).is_err() {
+            let _ = std::fs::remove_file(&temp_path);
+            return false;
         }
+        if std::fs::rename(&temp_path, &self.settings_path).is_err() {
+            let _ = std::fs::remove_file(&temp_path);
+            return false;
+        }
+        true
     }
 }

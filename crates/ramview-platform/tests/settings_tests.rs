@@ -25,8 +25,13 @@ fn settings_service_saves_and_loads_round_trip() {
     settings.click_through = true;
     settings.window_opacity = 0.85;
     settings.anti_dominance_max_area_share = 0.50;
+    settings.app_mode = "CompactStrip".to_string();
+    settings.overlay_left = 321.0;
+    settings.overlay_top = 123.0;
+    settings.overlay_width = 640.0;
+    settings.overlay_height = 120.0;
 
-    service.save_settings(settings);
+    assert!(service.save_settings(settings));
 
     let mut loaded_service = SettingsService::new(Some(path.clone()));
     let loaded = loaded_service.load_settings();
@@ -37,6 +42,32 @@ fn settings_service_saves_and_loads_round_trip() {
     assert!(loaded.click_through);
     assert!((loaded.window_opacity - 0.85).abs() < 0.005);
     assert!((loaded.anti_dominance_max_area_share - 0.50).abs() < 0.005);
+    assert_eq!(loaded.app_mode, "CompactStrip");
+    assert_eq!(loaded.overlay_left, 321.0);
+    assert_eq!(loaded.overlay_top, 123.0);
+    assert_eq!(loaded.overlay_width, 640.0);
+    assert_eq!(loaded.overlay_height, 120.0);
+
+    // The atomic write leaves no temp file behind.
+    let temp = path.with_extension("json.tmp");
+    assert!(!temp.exists());
+
+    let _ = std::fs::remove_file(path);
+}
+
+#[test]
+fn settings_service_replace_overwrites_existing_file_atomically() {
+    let path = temp_path("replace");
+    let mut service = SettingsService::new(Some(path.clone()));
+
+    assert!(service.save_settings(AppSettings::default()));
+    let mut updated = AppSettings::default();
+    updated.refresh_interval_ms = 250;
+    assert!(service.save_settings(updated));
+
+    let mut loaded_service = SettingsService::new(Some(path.clone()));
+    assert_eq!(loaded_service.load_settings().refresh_interval_ms, 250);
+    assert!(!path.with_extension("json.tmp").exists());
 
     let _ = std::fs::remove_file(path);
 }
@@ -65,7 +96,7 @@ fn settings_json_uses_pascal_case_and_round_trips() {
     let path = temp_path("pascalcase");
 
     let mut service = SettingsService::new(Some(path.clone()));
-    service.save_settings(AppSettings::default());
+    assert!(service.save_settings(AppSettings::default()));
 
     let json = std::fs::read_to_string(&path).unwrap();
     for key in [

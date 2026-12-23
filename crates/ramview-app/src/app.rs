@@ -22,8 +22,8 @@ use windows::Win32::Graphics::Dwm::{
     DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND,
 };
 use windows::Win32::Graphics::Gdi::{
-    BeginPaint, ClientToScreen, CreateRoundRectRgn, EndPaint, InvalidateRect, ScreenToClient,
-    SetWindowRgn, UpdateWindow, HRGN, PAINTSTRUCT,
+    BeginPaint, ClientToScreen, CreateRoundRectRgn, EndPaint, InvalidateRect, MonitorFromRect,
+    ScreenToClient, SetWindowRgn, UpdateWindow, HRGN, MONITOR_DEFAULTTONULL, PAINTSTRUCT,
 };
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::HiDpi::{
@@ -134,13 +134,16 @@ pub struct RamViewApp {
     window_hidden: bool,
     exiting: bool,
     dwm_rounded: bool,
+    had_settings_file: bool,
 }
 
 impl RamViewApp {
     fn new() -> Self {
-        let settings = SettingsService::new(None);
-        let language = settings.load_language();
-        let mut vm = MainViewModel::new(settings.current_settings());
+        let mut settings = SettingsService::new(None);
+        let had_settings_file = settings.settings_path().is_file();
+        let loaded = settings.load_settings();
+        let language = loaded.language;
+        let mut vm = MainViewModel::new(&loaded);
         vm.language = language;
         vm.status_message = tr(language, "Ready", "就绪").to_string();
         let (terminate_tx, terminate_rx) = mpsc::channel();
@@ -148,7 +151,7 @@ impl RamViewApp {
         Self {
             hwnd: HWND::default(),
             settings_form: SettingsForm::from_settings(
-                settings.current_settings(),
+                &loaded,
                 StartupManager::is_startup_enabled(),
                 language,
             ),
@@ -196,6 +199,7 @@ impl RamViewApp {
             window_hidden: false,
             exiting: false,
             dwm_rounded: false,
+            had_settings_file,
         }
     }
 
@@ -226,7 +230,10 @@ impl RamViewApp {
         app.hwnd = hwnd;
 
         app.refresh_scale();
-        app.center_window(720.0, 480.0);
+        if !app.restore_saved_geometry() {
+            app.center_window(720.0, 480.0);
+        }
+        app.apply_click_through();
         app.init_services();
 
         if start_minimized {
@@ -359,6 +366,105 @@ impl RamViewApp {
         }
     }
 
+    /// Restores the persisted overlay rectangle (stored in DIPs) when it still
+    /// intersects a monitor; otherwise the caller falls back to centering.
+    fn restore_saved_geometry(&mut self) -> bool {
+        if !self.had_settings_file {
+            return false;
+        }
+        let settings = self.settings.current_settings();
+        let scale = self.scale.max(0.1) as f64;
+        let width = (settings.overlay_width * scale).round() as i32;
+        let height = (settings.overlay_height * scale).round() as i32;
+        if width < 200 || height < 60 {
+            return false;
+        }
+        let left = (settings.overlay_left * scale).round() as i32;
+        let top = (settings.overlay_top * scale).round() as i32;
+        let rect = RECT {
+            left,
+            top,
+            right: left + width,
+            bottom: top + height,
+        };
+        unsafe {
+            if MonitorFromRect(&rect, MONITOR_DEFAULTTONULL).is_invalid() {
+                return false;
+            }
+            SetWindowPos(
+                self.hwnd,
+                None,
+                rect.left,
+                rect.top,
+                width,
+                height,
+                SWP_NOZORDER | SWP_NOACTIVATE,
+            )
+            .is_ok()
+        }
+    }
+
+    fn current_window_rect(&self) -> Option<RECT> {
+        if self.hwnd.is_invalid() {
+            return None;
+        }
+        unsafe {
+            if IsZoomed(self.hwnd).as_bool() {
+                let mut placement = WINDOWPLACEMENT {
+                    length: std::mem::size_of::<WINDOWPLACEMENT>() as u32,
+                    ..Default::default()
+                };
+                if GetWindowPlacement(self.hwnd, &mut placement).is_ok() {
+                    return Some(placement.rcNormalPosition);
+                }
+            }
+            let mut rect = RECT::default();
+            GetWindowRect(self.hwnd, &mut rect).ok().map(|_| rect)
+        }
+    }
+
+    /// Captures window geometry (DIPs), app mode and live HUD toggles into `settings`.
+    fn sync_settings_from_window(&self, settings: &mut ramview_core::models::AppSettings) {
+        if let Some(rect) = self.current_window_rect() {
+            let scale = self.scale.max(0.1) as f64;
+            settings.overlay_left = rect.left as f64 / scale;
+            settings.overlay_top = rect.top as f64 / scale;
+            settings.overlay_width = (rect.right - rect.left) as f64 / scale;
+            settings.overlay_height = (rect.bottom - rect.top) as f64 / scale;
+        }
+        settings.app_mode = self.vm.app_mode.clone();
+        settings.is_grouped = self.vm.is_grouped;
+        settings.always_on_top = self.vm.always_on_top;
+        settings.click_through = self.vm.click_through;
+        settings.lock_position = self.vm.lock_position;
+        settings.filter_preset = self.vm.filter_preset.clone();
+        settings.language = self.vm.language;
+    }
+
+    fn persist_window_state(&mut self) {
+        if self.current_window_rect().is_none() {
+            return;
+        }
+        let mut settings = self.settings.current_settings().clone();
+        self.sync_settings_from_window(&mut settings);
+        if !self.settings.save_settings(settings) {
+            self.notify_save_failure();
+        }
+    }
+
+    fn notify_save_failure(&self) {
+        if let Some(shell) = &self.shell {
+            shell.show_balloon(
+                tr(self.vm.language, "Settings not saved", "设置保存失败"),
+                tr(
+                    self.vm.language,
+                    "Could not write settings.json. Check folder permissions.",
+                    "无法写入 settings.json，请检查目录权限。",
+                ),
+            );
+        }
+    }
+
     fn init_services(&mut self) {
         let ram_monitor = Arc::new(RAMMonitor::new());
         let process_monitor = Arc::new(ProcessMonitor::new(IconExtractor::new()));
@@ -415,6 +521,7 @@ impl RamViewApp {
     }
 
     fn shutdown(&mut self) {
+        self.persist_window_state();
         if let Some(mut shell) = self.shell.take() {
             shell.shutdown();
         }
@@ -1154,14 +1261,17 @@ impl RamViewApp {
         settings.start_with_windows = form.start_with_windows;
         settings.language = form.language;
 
-        StartupManager::set_startup(settings.start_with_windows);
-        self.settings.save_settings(settings.clone());
-
         self.vm.window_opacity = settings.window_opacity;
         self.vm.always_on_top = settings.always_on_top;
         self.vm.click_through = settings.click_through;
         self.vm.lock_position = settings.lock_position;
         self.vm.is_grouped = settings.is_grouped;
+        self.sync_settings_from_window(&mut settings);
+        settings.language = form.language;
+
+        StartupManager::set_startup(settings.start_with_windows);
+        let saved = self.settings.save_settings(settings.clone());
+
         self.set_language(form.language);
 
         self.update_layered_alpha(self.hwnd);
@@ -1171,6 +1281,9 @@ impl RamViewApp {
         self.recalc_layout();
         self.close_settings();
         self.invalidate();
+        if !saved {
+            self.notify_save_failure();
+        }
     }
 
     // ---------------------------------------------------------------- interaction

@@ -1,5 +1,6 @@
 pub mod api_server;
 pub mod clipboard;
+pub mod diag;
 pub mod icon_extractor;
 pub mod native;
 pub mod process_monitor;

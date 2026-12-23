@@ -45,6 +45,7 @@ pub enum ShellEvent {
     ToggleGhost,
     OpenSettings,
     Refresh,
+    CopyDiagnostics,
     Exit,
 }
 
@@ -196,7 +197,7 @@ fn populate_menu(menu: HMENU, language: Language) {
     unsafe {
         while DeleteMenu(menu, 0, MF_BYPOSITION).is_ok() {}
 
-        let items: [(u32, &str); 5] = [
+        let items: [(u32, &str); 6] = [
             (
                 1,
                 tr(language, "Show / Hide RAM View", "显示 / 隐藏 RAM View"),
@@ -208,6 +209,7 @@ fn populate_menu(menu: HMENU, language: Language) {
             ),
             (4, tr(language, "Settings", "设置")),
             (5, tr(language, "Refresh", "刷新")),
+            (6, tr(language, "Copy Diagnostics", "复制诊断信息")),
         ];
         for (id, label) in items {
             let buffer = wide(label);
@@ -215,7 +217,7 @@ fn populate_menu(menu: HMENU, language: Language) {
         }
         let _ = AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null());
         let exit_label = wide(tr(language, "Exit", "退出"));
-        let _ = AppendMenuW(menu, MF_STRING, 6usize, pcwstr(&exit_label));
+        let _ = AppendMenuW(menu, MF_STRING, 7usize, pcwstr(&exit_label));
     }
 }
 
@@ -285,9 +287,11 @@ fn run_shell_thread(
         };
         copy_wide(&mut icon_data.szTip, &initial_tooltip);
 
-        let _ = Shell_NotifyIconW(NIM_ADD, &icon_data);
+        if !Shell_NotifyIconW(NIM_ADD, &icon_data).as_bool() {
+            crate::diag::record("Shell_NotifyIconW(NIM_ADD)", "returned FALSE");
+        }
 
-        // Context menu: Show / Hide, Compact, Ghost, Settings, Refresh, Exit
+        // Context menu: Show / Hide, Compact, Ghost, Settings, Refresh, Diagnostics, Exit
         let menu = match CreatePopupMenu() {
             Ok(menu) => menu,
             Err(_) => {
@@ -308,6 +312,9 @@ fn run_shell_thread(
             vk,
         )
         .is_ok();
+        if !hotkey_ok {
+            crate::diag::record("RegisterHotKey", hotkey_chord);
+        }
         let _ = hotkey_tx.send(hotkey_ok);
 
         let wake_event =
@@ -410,7 +417,8 @@ unsafe extern "system" fn window_proc(
                         3 => send_event(ShellEvent::ToggleGhost),
                         4 => send_event(ShellEvent::OpenSettings),
                         5 => send_event(ShellEvent::Refresh),
-                        6 => send_event(ShellEvent::Exit),
+                        6 => send_event(ShellEvent::CopyDiagnostics),
+                        7 => send_event(ShellEvent::Exit),
                         _ => {}
                     }
                 }

@@ -52,14 +52,15 @@ impl StartupManager {
             let sub_key = wide(RUN_KEY_PATH);
             let mut key = HKEY::default();
 
-            if RegOpenKeyExW(
+            let result = RegOpenKeyExW(
                 HKEY_CURRENT_USER,
                 pcwstr(&sub_key),
                 0,
                 KEY_SET_VALUE,
                 &mut key,
-            ) != ERROR_SUCCESS
-            {
+            );
+            if result != ERROR_SUCCESS {
+                crate::diag::record("RegOpenKeyExW(Run)", format!("{result:?}"));
                 return false;
             }
 
@@ -85,7 +86,11 @@ impl StartupManager {
 
                 let result = RegSetValueExW(key, pcwstr(&value_name), 0, REG_SZ, Some(&bytes));
                 let _ = RegCloseKey(key);
-                result == ERROR_SUCCESS
+                if result != ERROR_SUCCESS {
+                    crate::diag::record("RegSetValueExW(Run)", format!("{result:?}"));
+                    return false;
+                }
+                true
             } else {
                 let result = RegDeleteValueW(key, pcwstr(&value_name));
                 let _ = RegCloseKey(key);

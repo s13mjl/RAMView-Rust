@@ -99,7 +99,12 @@ cargo build --release
 
 ### 测试
 
-一致性测试由原项目的 xUnit 用例逐条移植，覆盖 Treemap、权重/防霸占、临界进程、分组筛选、格式化、热键、指标与设置 JSON 兼容性：
+一致性测试由原项目的 xUnit 用例逐条移植，覆盖 Treemap、权重/防霸占、临界进程、分组筛选、格式化、热键、指标与设置 JSON 兼容性；此外还有：
+
+- `crates/ramview-platform/tests/api_tests.rs`：本地 API 集成测试（随机端口真实 TCP 请求，覆盖 Host 校验、CORS、405/413/503/403/400、ETag/304、`?icons=0`、缓存复用、受保护进程）。
+- `ramview-core` 单元测试：进程名归一化（`process_name.rs`，终止器与进程监控共用同一实现）、受保护名单。
+- `ramview-app` 单元测试：方块标签渐进显示规则（`label.rs` 表驱动）、轮询间隔裁剪（`worker.rs`）。
+- `ramview-platform` 单元测试：进程树终止顺序（`terminator.rs`）。
 
 ```powershell
 cargo test

@@ -2,6 +2,7 @@
 
 mod app;
 mod hit;
+mod label;
 mod layout;
 mod render;
 mod search;

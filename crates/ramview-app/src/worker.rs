@@ -26,6 +26,11 @@ pub struct Polled {
 
 /// Background polling loop mirroring the System.Threading.Timer: 150ms first tick,
 /// then one cycle per refresh interval, with an on-demand trigger for commands.
+/// Clamps a configured poll interval to 100 ms .. 10 minutes.
+pub fn clamp_refresh_ms(configured_ms: i32) -> u64 {
+    configured_ms.clamp(100, 600_000) as u64
+}
+
 pub struct PollWorker {
     trigger_tx: Option<Sender<PollConfig>>,
     result_rx: Receiver<Polled>,
@@ -82,10 +87,9 @@ impl PollWorker {
                 // refresh interval applies without restarting the app.
                 let refresh_ms = thread_config
                     .lock()
-                    .map(|config| config.settings.refresh_interval_ms)
-                    .unwrap_or(refresh_interval_ms)
-                    .clamp(100, 600_000);
-                next_poll = Instant::now() + Duration::from_millis(refresh_ms as u64);
+                    .map(|config| clamp_refresh_ms(config.settings.refresh_interval_ms))
+                    .unwrap_or_else(|_| clamp_refresh_ms(refresh_interval_ms));
+                next_poll = Instant::now() + Duration::from_millis(refresh_ms);
             }
         });
 
@@ -164,4 +168,21 @@ fn poll_once(
 
     wake_ui();
     true
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn refresh_interval_is_clamped_to_100ms_through_10_minutes() {
+        assert_eq!(clamp_refresh_ms(0), 100);
+        assert_eq!(clamp_refresh_ms(-500), 100);
+        assert_eq!(clamp_refresh_ms(99), 100);
+        assert_eq!(clamp_refresh_ms(100), 100);
+        assert_eq!(clamp_refresh_ms(1_000), 1_000);
+        assert_eq!(clamp_refresh_ms(600_000), 600_000);
+        assert_eq!(clamp_refresh_ms(600_001), 600_000);
+        assert_eq!(clamp_refresh_ms(i32::MAX), 600_000);
+    }
 }

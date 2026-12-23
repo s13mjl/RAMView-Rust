@@ -6,6 +6,7 @@ use windows::Win32::UI::WindowsAndMessaging::IsZoomed;
 
 use crate::app::RamViewApp;
 use crate::hit::{HitId, HitRegion};
+use crate::label;
 use crate::layout;
 use crate::render::{
     over, FontCache, IconCache, Rgb, Surface, TextOpts, ACCENT, ACCENT_CYAN, ACCENT_LIGHT,
@@ -923,32 +924,26 @@ fn paint_treemap_box(
     let height = inner.bottom - inner.top;
 
     // Boxes are sized by memory share, so the least greedy processes end up
-    // with very little room. Instead of squeezing every field into whatever is
-    // left, fill each box strictly by priority and only add the next level once
-    // the higher ones fit:
-    //   1. icon -> 2. instance badge -> 3. name -> 4. share -> 5. size.
+    // with very little room. `label::plan_labels` decides which label levels
+    // fit, strictly by priority: icon -> badge -> name -> share -> size.
 
     // 1) Icon: shrinks a little before it disappears so tiny boxes stay
     // identifiable, and never gets rendered below a legible size.
     let icon_size = s(14.0).min(width).min(height);
-    if icon_size < s(9.0) {
-        return;
-    }
     let icon_rect = RECT {
         left: inner.left,
         top: inner.top,
         right: inner.left + icon_size,
         bottom: inner.top + icon_size,
     };
-    let has_icon = icons.draw(
-        surface,
-        &icon_key(process),
-        process.icon_png_bytes.as_deref(),
-        icon_rect,
-        text_alpha,
-    );
-    let text_left = inner.left + if has_icon { icon_size + s(4.0) } else { 0 };
-    let used_by_icon = text_left - inner.left;
+    let has_icon = icon_size >= s(9.0)
+        && icons.draw(
+            surface,
+            &icon_key(process),
+            process.icon_png_bytes.as_deref(),
+            icon_rect,
+            text_alpha,
+        );
 
     // 2) Instance badge: only meaningful while grouping is on, and never for a
     // lone instance (a group of one is just the process itself).
@@ -962,15 +957,54 @@ fn paint_treemap_box(
         .as_ref()
         .map(|text| surface.text_width(text, badge_font) + s(6.0))
         .unwrap_or(0);
-    let show_badge = badge.is_some() && width >= used_by_icon + badge_width + s(2.0);
+
+    // Measure the remaining label pieces so the pure planner can decide.
+    let name_font = fonts.get(if height < s(30.0) { 10.0 } else { 11.0 }, true);
+    let name_width = surface.text_width(&process.process_name, name_font);
+    let share_text = process.formatted_percentage();
+    let share_font = fonts.get(10.0, false);
+    let share_width = surface.text_width(&share_text, share_font);
+    let size_text = process.formatted_memory();
+    let size_font = fonts.get(13.0, true);
+    let size_width = surface.text_width(&size_text, size_font);
+
+    let plan = label::plan_labels(&label::LabelInput {
+        width,
+        height,
+        icon_size,
+        min_icon_size: s(9.0),
+        min_width: s(4.0),
+        min_height: s(6.0),
+        icon_gap: s(4.0),
+        has_icon,
+        has_badge: badge.is_some(),
+        badge_width,
+        badge_gap: s(2.0),
+        name_width,
+        row_gap: s(2.0),
+        share_row_height: s(15.0),
+        size_row_height: s(16.0),
+        share_width,
+        size_width,
+    });
+
+    let text_left = inner.left
+        + if plan.show_icon {
+            icon_size + s(4.0)
+        } else {
+            0
+        };
 
     // 3) Name: fills the remaining width of the icon row. A truncated "chrome..."
     // tells the user nothing inside a sliver of a box, so the name is shown
     // whole or not at all.
-    let name_font = fonts.get(if height < s(30.0) { 10.0 } else { 11.0 }, true);
-    let name_right = inner.right - if show_badge { badge_width + s(2.0) } else { 0 };
-    let name_width = surface.text_width(&process.process_name, name_font);
-    if name_width <= name_right - text_left {
+    let name_right = inner.right
+        - if plan.show_badge {
+            badge_width + s(2.0)
+        } else {
+            0
+        };
+    if plan.show_name {
         surface.text(
             &process.process_name,
             RECT {
@@ -985,7 +1019,7 @@ fn paint_treemap_box(
         );
     }
 
-    if show_badge {
+    if plan.show_badge {
         let badge = badge.unwrap_or_default();
         let badge_height = s(13.0).min(height);
         let badge_rect = RECT {
@@ -1010,24 +1044,11 @@ fn paint_treemap_box(
     }
 
     // 4) Tracked share and 5) absolute size need extra rows below the icon row.
-    // The share ranks above the byte count, so a box tall enough for exactly
-    // one extra row keeps the share instead of the size.
     let details_top = inner.top + icon_size + s(2.0);
     let share_row_height = s(15.0);
     let size_row_height = s(16.0);
 
-    let share_text = process.formatted_percentage();
-    let share_font = fonts.get(10.0, false);
-    let share_fits = details_top + share_row_height <= inner.bottom
-        && surface.text_width(&share_text, share_font) <= width;
-
-    let size_text = process.formatted_memory();
-    let size_font = fonts.get(13.0, true);
-    let size_fits = share_fits
-        && details_top + share_row_height + size_row_height <= inner.bottom
-        && surface.text_width(&size_text, size_font) <= width;
-
-    if size_fits {
+    if plan.show_size {
         surface.text(
             &size_text,
             RECT {
@@ -1052,7 +1073,7 @@ fn paint_treemap_box(
             over(fill, TEXT_MUTED, text_alpha),
             TextOpts::left(true),
         );
-    } else if share_fits {
+    } else if plan.show_share {
         surface.text(
             &share_text,
             RECT {

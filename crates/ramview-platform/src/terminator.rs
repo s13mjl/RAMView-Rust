@@ -1,5 +1,6 @@
 use std::collections::HashMap;
 
+use ramview_core::process_name::normalize_process_name;
 use ramview_core::terminate::{can_terminate, is_critical_process};
 use sysinfo::{Pid, ProcessesToUpdate, System};
 use windows::Win32::Foundation::CloseHandle;
@@ -47,7 +48,7 @@ impl ProcessTerminator {
             return TerminateOutcome::AlreadyExited;
         };
 
-        let root_name = normalize_name(process_id, root.name());
+        let root_name = normalize_process_name(process_id, root.name());
         if is_critical_process(process_id, &root_name) {
             return TerminateOutcome::Failed;
         }
@@ -120,17 +121,34 @@ fn kill_one(process_id: u32) -> Result<(), TerminateOutcome> {
     }
 }
 
-fn normalize_name(pid: u32, name: &std::ffi::OsStr) -> String {
-    if pid == 0 {
-        return "Idle".to_string();
-    }
-    if pid == 4 {
-        return "System".to_string();
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn descendants_are_collected_children_before_parent() {
+        let mut children: HashMap<u32, Vec<u32>> = HashMap::new();
+        children.insert(1, vec![2, 3]);
+        children.insert(2, vec![4, 5]);
+        children.insert(5, vec![6]);
+
+        let mut order = Vec::new();
+        collect_descendants(1, &children, &mut order);
+
+        // Children are pushed after their own descendants, so killing in this
+        // order terminates leaves first and the root last.
+        assert_eq!(order, vec![4, 6, 5, 2, 3]);
+        let position = |pid: u32| order.iter().position(|item| *item == pid).unwrap();
+        assert!(position(6) < position(5));
+        assert!(position(5) < position(2));
+        assert!(position(2) < position(3));
     }
 
-    let mut value = name.to_string_lossy().to_string();
-    if value.len() > 4 && value.to_ascii_lowercase().ends_with(".exe") {
-        value.truncate(value.len() - 4);
+    #[test]
+    fn leaf_process_has_no_descendants() {
+        let children: HashMap<u32, Vec<u32>> = HashMap::new();
+        let mut order = Vec::new();
+        collect_descendants(99, &children, &mut order);
+        assert!(order.is_empty());
     }
-    value
 }

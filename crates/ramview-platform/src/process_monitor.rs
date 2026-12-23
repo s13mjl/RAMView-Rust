@@ -7,6 +7,7 @@ use ramview_core::process_filter::{
     apply_filter, assign_percentages_and_icons, group_processes, is_system_process,
     sort_by_working_set_desc,
 };
+use ramview_core::process_name::normalize_process_name;
 use sysinfo::{Pid, ProcessRefreshKind, ProcessesToUpdate, System, UpdateKind};
 
 use crate::icon_extractor::IconExtractor;
@@ -139,23 +140,6 @@ pub fn process_name_for_pid(pid: u32) -> Option<String> {
     system
         .process(Pid::from_u32(pid))
         .map(|process| normalize_process_name(pid, process.name()))
-}
-
-/// Maps a sysinfo process name onto the .NET `Process.ProcessName` shape:
-/// PID 0 is "Idle", PID 4 is "System", and the ".exe" suffix is trimmed.
-pub(crate) fn normalize_process_name(pid: u32, name: &std::ffi::OsStr) -> String {
-    if pid == 0 {
-        return "Idle".to_string();
-    }
-    if pid == 4 {
-        return "System".to_string();
-    }
-
-    let mut value = name.to_string_lossy().to_string();
-    if value.len() > 4 && value.to_ascii_lowercase().ends_with(".exe") {
-        value.truncate(value.len() - 4);
-    }
-    value
 }
 
 /// Simple wall-clock throttle helper used by the app's tray tooltip updates (§16).

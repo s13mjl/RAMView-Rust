@@ -6,4 +6,5 @@ pub mod memory_calculator;
 pub mod metrics;
 pub mod models;
 pub mod process_filter;
+pub mod process_name;
 pub mod terminate;

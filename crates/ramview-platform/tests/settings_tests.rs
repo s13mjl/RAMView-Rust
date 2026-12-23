@@ -149,6 +149,10 @@ fn settings_json_uses_pascal_case_and_round_trips() {
     assert_eq!(loaded.filter_preset, "System");
     assert_eq!(loaded.global_hotkey, "Ctrl+Alt+M");
     assert_eq!(loaded.overlay_width, 600.0);
+    // Missing API hardening fields in an original settings.json fall back to safe defaults.
+    assert!(loaded.local_api_enabled);
+    assert!(!loaded.allow_remote_kill);
+    assert!(loaded.api_token.is_empty());
 
     let _ = std::fs::remove_file(path);
 }
@@ -178,4 +182,7 @@ fn default_settings_match_the_original_members() {
     assert_eq!(defaults.theme, "Dark");
     assert_eq!(defaults.filter_preset, "All");
     assert_eq!(defaults.global_hotkey, "Ctrl+Shift+R");
+    assert!(defaults.local_api_enabled);
+    assert!(!defaults.allow_remote_kill);
+    assert!(defaults.api_token.is_empty());
 }

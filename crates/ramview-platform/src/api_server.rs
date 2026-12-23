@@ -1,13 +1,13 @@
 use std::io::{Read, Write};
-use std::net::{TcpListener, TcpStream};
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Arc;
+use std::net::{SocketAddr, TcpListener, TcpStream};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 use std::time::Duration;
 
 use base64::Engine;
 use chrono::{DateTime, Local, Utc};
-use ramview_core::models::ProcessMemoryInfo;
+use ramview_core::models::{AppSettings, ProcessMemoryInfo};
 use ramview_core::terminate::is_api_protected;
 use serde::Serialize;
 
@@ -16,11 +16,65 @@ use crate::ram_monitor::RAMMonitor;
 use crate::terminator::{ProcessTerminator, TerminateOutcome};
 
 const DEFAULT_PORT: u16 = 51888;
+const MAX_HEADER_BYTES: usize = 1024 * 1024;
+const MAX_BODY_BYTES: usize = 64 * 1024;
+const MAX_CONNECTIONS: usize = 16;
+
+/// Runtime policy for the local HTTP API, mirrored from settings.json.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ApiPolicy {
+    pub enabled: bool,
+    pub allow_remote_kill: bool,
+    pub token: String,
+}
+
+impl Default for ApiPolicy {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            allow_remote_kill: false,
+            token: String::new(),
+        }
+    }
+}
+
+impl ApiPolicy {
+    pub fn from_settings(settings: &AppSettings) -> Self {
+        Self {
+            enabled: settings.local_api_enabled,
+            allow_remote_kill: settings.allow_remote_kill,
+            token: settings.api_token.clone(),
+        }
+    }
+}
+
+/// Generates a random 128-bit hex token for the `X-RamView-Token` kill header.
+pub fn generate_api_token() -> String {
+    use std::hash::{BuildHasher, Hasher};
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    let mut token = String::with_capacity(32);
+    for round in 0u8..2 {
+        let state = std::collections::hash_map::RandomState::new();
+        let mut hasher = state.build_hasher();
+        hasher.write_u128(
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .map(|duration| duration.as_nanos())
+                .unwrap_or(0),
+        );
+        hasher.write_u32(std::process::id());
+        hasher.write_u8(round);
+        token.push_str(&format!("{:016x}", hasher.finish()));
+    }
+    token
+}
 
 /// Lightweight local HTTP server enabling web frontends and browser visualizers
 /// to stream live, real hardware RAM metrics and process data.
 pub struct LocalApiServer {
     port: u16,
+    bound: Vec<SocketAddr>,
     running: Arc<AtomicBool>,
     threads: Vec<JoinHandle<()>>,
 }
@@ -30,12 +84,19 @@ impl LocalApiServer {
         self.port
     }
 
+    /// Addresses this server actually bound; empty when the API is disabled or
+    /// every loopback bind failed.
+    pub fn bound_addresses(&self) -> &[SocketAddr] {
+        &self.bound
+    }
+
     pub fn start(
         ram_monitor: Arc<RAMMonitor>,
         process_monitor: Arc<ProcessMonitor>,
         terminator: Arc<ProcessTerminator>,
+        policy: Arc<Mutex<ApiPolicy>>,
     ) -> Self {
-        Self::start_on_port(ram_monitor, process_monitor, terminator, DEFAULT_PORT)
+        Self::start_on_port(ram_monitor, process_monitor, terminator, DEFAULT_PORT, policy)
     }
 
     pub fn start_on_port(
@@ -43,57 +104,104 @@ impl LocalApiServer {
         process_monitor: Arc<ProcessMonitor>,
         terminator: Arc<ProcessTerminator>,
         port: u16,
+        policy: Arc<Mutex<ApiPolicy>>,
     ) -> Self {
         let running = Arc::new(AtomicBool::new(true));
+        let active = Arc::new(AtomicUsize::new(0));
         let mut threads = Vec::new();
+        let mut bound = Vec::new();
+        let mut bound_port = port;
 
-        let addresses = [format!("127.0.0.1:{port}"), format!("[::1]:{port}")];
-
-        for address in addresses {
-            let listener = match TcpListener::bind(&address) {
-                Ok(listener) => listener,
-                Err(_) => continue,
-            };
-
-            if listener.set_nonblocking(true).is_err() {
-                continue;
+        let enabled = policy
+            .lock()
+            .map(|policy| policy.enabled)
+            .unwrap_or(true);
+        if enabled {
+            // Bind IPv4 first so an ephemeral port (0) is resolved once and reused for IPv6.
+            let mut listeners = Vec::new();
+            if let Ok(listener) = TcpListener::bind(("127.0.0.1", port)) {
+                if let Ok(address) = listener.local_addr() {
+                    bound_port = address.port();
+                    listeners.push((listener, address));
+                }
+            }
+            if let Ok(listener) = TcpListener::bind(("::1", bound_port)) {
+                if let Ok(address) = listener.local_addr() {
+                    listeners.push((listener, address));
+                }
             }
 
-            let running_flag = running.clone();
-            let ram = ram_monitor.clone();
-            let monitor = process_monitor.clone();
-            let term = terminator.clone();
+            for (listener, address) in listeners {
+                if listener.set_nonblocking(true).is_err() {
+                    continue;
+                }
+                bound.push(address);
 
-            threads.push(std::thread::spawn(move || {
-                while running_flag.load(Ordering::Relaxed) {
-                    match listener.accept() {
-                        Ok((stream, _)) => {
-                            let ram = ram.clone();
-                            let monitor = monitor.clone();
-                            let term = term.clone();
-                            std::thread::spawn(move || {
-                                let _ = stream.set_nonblocking(false);
-                                let _ = stream.set_read_timeout(Some(Duration::from_secs(10)));
-                                let _ = stream.set_write_timeout(Some(Duration::from_secs(30)));
-                                handle_connection(stream, &ram, &monitor, &term);
-                            });
-                        }
-                        Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
-                            std::thread::sleep(Duration::from_millis(50));
-                        }
-                        Err(_) => {
-                            if !running_flag.load(Ordering::Relaxed) {
-                                break;
+                let running_flag = running.clone();
+                let active = active.clone();
+                let ram = ram_monitor.clone();
+                let monitor = process_monitor.clone();
+                let term = terminator.clone();
+                let policy = policy.clone();
+
+                threads.push(std::thread::spawn(move || {
+                    while running_flag.load(Ordering::Relaxed) {
+                        match listener.accept() {
+                            Ok((stream, _)) => {
+                                if active.fetch_add(1, Ordering::AcqRel) >= MAX_CONNECTIONS {
+                                    active.fetch_sub(1, Ordering::AcqRel);
+                                    let mut stream = stream;
+                                    let _ = stream.set_nonblocking(false);
+                                    let _ = stream.set_write_timeout(Some(Duration::from_secs(5)));
+                                    let response = json_error(
+                                        503,
+                                        "Service Unavailable",
+                                        "Too many concurrent connections",
+                                    );
+                                    write_response(&mut stream, &response);
+                                    continue;
+                                }
+
+                                let guard = ActiveGuard(active.clone());
+                                let ram = ram.clone();
+                                let monitor = monitor.clone();
+                                let term = term.clone();
+                                let policy = policy.clone();
+                                std::thread::spawn(move || {
+                                    let _guard = guard;
+                                    let _ = stream.set_nonblocking(false);
+                                    let _ = stream
+                                        .set_read_timeout(Some(Duration::from_secs(10)));
+                                    let _ = stream
+                                        .set_write_timeout(Some(Duration::from_secs(30)));
+                                    handle_connection(
+                                        stream,
+                                        &ram,
+                                        &monitor,
+                                        &term,
+                                        bound_port,
+                                        &policy,
+                                    );
+                                });
                             }
-                            std::thread::sleep(Duration::from_millis(50));
+                            Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
+                                std::thread::sleep(Duration::from_millis(50));
+                            }
+                            Err(_) => {
+                                if !running_flag.load(Ordering::Relaxed) {
+                                    break;
+                                }
+                                std::thread::sleep(Duration::from_millis(50));
+                            }
                         }
                     }
-                }
-            }));
+                }));
+            }
         }
 
         Self {
-            port,
+            port: bound_port,
+            bound,
             running,
             threads,
         }
@@ -113,10 +221,28 @@ impl Drop for LocalApiServer {
     }
 }
 
+struct ActiveGuard(Arc<AtomicUsize>);
+
+impl Drop for ActiveGuard {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::AcqRel);
+    }
+}
+
 struct HttpRequest {
     method: String,
     path: String,
+    headers: Vec<(String, String)>,
     body: Vec<u8>,
+}
+
+impl HttpRequest {
+    fn header(&self, name: &str) -> Option<&str> {
+        self.headers
+            .iter()
+            .find(|(key, _)| key == name)
+            .map(|(_, value)| value.as_str())
+    }
 }
 
 struct HttpResponse {
@@ -124,6 +250,8 @@ struct HttpResponse {
     reason: &'static str,
     content_type: Option<&'static str>,
     body: Vec<u8>,
+    cors: bool,
+    extra_headers: Vec<(String, String)>,
 }
 
 impl HttpResponse {
@@ -133,6 +261,8 @@ impl HttpResponse {
             reason,
             content_type: Some("application/json"),
             body: body.into_bytes(),
+            cors: true,
+            extra_headers: Vec::new(),
         }
     }
 
@@ -142,8 +272,22 @@ impl HttpResponse {
             reason,
             content_type: None,
             body: Vec::new(),
+            cors: true,
+            extra_headers: Vec::new(),
         }
     }
+
+    fn without_cors(mut self) -> Self {
+        self.cors = false;
+        self
+    }
+}
+
+enum ReadError {
+    Closed,
+    HeaderTooLarge,
+    BadRequest,
+    BodyTooLarge,
 }
 
 fn handle_connection(
@@ -151,24 +295,48 @@ fn handle_connection(
     ram_monitor: &RAMMonitor,
     process_monitor: &ProcessMonitor,
     terminator: &ProcessTerminator,
+    port: u16,
+    policy: &Arc<Mutex<ApiPolicy>>,
 ) {
-    let Some(request) = read_request(&mut stream) else {
-        return;
+    let request = match read_request(&mut stream) {
+        Ok(request) => request,
+        Err(ReadError::Closed) => return,
+        Err(ReadError::HeaderTooLarge) => {
+            write_response(
+                &mut stream,
+                &HttpResponse::empty(431, "Request Header Fields Too Large").without_cors(),
+            );
+            return;
+        }
+        Err(ReadError::BodyTooLarge) => {
+            let response = json_error(
+                413,
+                "Payload Too Large",
+                "Request body exceeds the 64 KB limit",
+            );
+            write_response(&mut stream, &response);
+            return;
+        }
+        Err(ReadError::BadRequest) => {
+            let response = json_error(400, "Bad Request", "Malformed HTTP request");
+            write_response(&mut stream, &response);
+            return;
+        }
     };
 
-    let response = route(&request, ram_monitor, process_monitor, terminator);
+    let response = route(&request, port, policy, ram_monitor, process_monitor, terminator);
     write_response(&mut stream, &response);
 }
 
-fn read_request(stream: &mut TcpStream) -> Option<HttpRequest> {
+fn read_request(stream: &mut TcpStream) -> Result<HttpRequest, ReadError> {
     let mut buffer: Vec<u8> = Vec::new();
     let mut chunk = [0u8; 8192];
     let head_end;
 
     loop {
-        let n = stream.read(&mut chunk).ok()?;
+        let n = stream.read(&mut chunk).map_err(|_| ReadError::Closed)?;
         if n == 0 {
-            return None;
+            return Err(ReadError::Closed);
         }
         buffer.extend_from_slice(&chunk[..n]);
 
@@ -176,8 +344,8 @@ fn read_request(stream: &mut TcpStream) -> Option<HttpRequest> {
             head_end = position;
             break;
         }
-        if buffer.len() > 1024 * 1024 {
-            return None;
+        if buffer.len() > MAX_HEADER_BYTES {
+            return Err(ReadError::HeaderTooLarge);
         }
     }
 
@@ -187,37 +355,52 @@ fn read_request(stream: &mut TcpStream) -> Option<HttpRequest> {
     let request_line = lines.next().unwrap_or("");
     let mut parts = request_line.split_whitespace();
     let method = parts.next().unwrap_or("").to_uppercase();
-    let target = parts.next().unwrap_or("/");
+    let target = parts.next().unwrap_or("");
+    if method.is_empty() || target.is_empty() {
+        return Err(ReadError::BadRequest);
+    }
 
     let path = target
         .split('?')
         .next()
         .unwrap_or("/")
-        .to_lowercase()
-        .to_string();
+        .to_lowercase();
 
-    let mut content_length = 0usize;
+    let mut headers = Vec::new();
     for line in lines {
         if let Some((name, value)) = line.split_once(':') {
-            if name.eq_ignore_ascii_case("content-length") {
-                content_length = value.trim().parse().unwrap_or(0);
-            }
+            headers.push((name.trim().to_ascii_lowercase(), value.trim().to_string()));
         }
     }
 
+    let content_length = match headers.iter().find(|(name, _)| name == "content-length") {
+        Some((_, value)) => value.parse::<usize>().map_err(|_| ReadError::BadRequest)?,
+        None => 0,
+    };
+    if content_length > MAX_BODY_BYTES {
+        return Err(ReadError::BodyTooLarge);
+    }
+
     let mut body: Vec<u8> = buffer[(head_end + 4).min(buffer.len())..].to_vec();
+    if body.len() > MAX_BODY_BYTES {
+        return Err(ReadError::BodyTooLarge);
+    }
     while body.len() < content_length {
-        let n = stream.read(&mut chunk).ok()?;
+        let n = stream.read(&mut chunk).map_err(|_| ReadError::Closed)?;
         if n == 0 {
             break;
         }
         body.extend_from_slice(&chunk[..n]);
+        if body.len() > MAX_BODY_BYTES {
+            return Err(ReadError::BodyTooLarge);
+        }
     }
     body.truncate(content_length);
 
-    Some(HttpRequest {
+    Ok(HttpRequest {
         method,
         path,
+        headers,
         body,
     })
 }
@@ -228,26 +411,89 @@ fn find_subsequence(haystack: &[u8], needle: &[u8]) -> Option<usize> {
         .position(|window| window == needle)
 }
 
+/// DNS-rebinding guard: only loopback host names for the port we actually bound.
+fn host_allowed(host: &str, port: u16) -> bool {
+    let host = host.trim();
+    let port = port.to_string();
+    ["127.0.0.1", "localhost", "[::1]"]
+        .iter()
+        .any(|name| host.eq_ignore_ascii_case(&format!("{name}:{port}")))
+}
+
+fn method_not_allowed(allow: &str) -> HttpResponse {
+    let mut response = json_error(405, "Method Not Allowed", "Method not allowed for this endpoint");
+    response
+        .extra_headers
+        .push(("Allow".to_string(), allow.to_string()));
+    response
+}
+
 fn route(
     request: &HttpRequest,
+    port: u16,
+    policy: &Arc<Mutex<ApiPolicy>>,
     ram_monitor: &RAMMonitor,
     process_monitor: &ProcessMonitor,
     terminator: &ProcessTerminator,
 ) -> HttpResponse {
+    let host = request.header("host").unwrap_or("");
+    if !host_allowed(host, port) {
+        return json_error(403, "Forbidden", "Host header is not allowed");
+    }
+
     if request.method == "OPTIONS" {
-        return HttpResponse::empty(204, "No Content");
+        let response = HttpResponse::empty(204, "No Content");
+        return if request.path == "/api/kill" {
+            response.without_cors()
+        } else {
+            response
+        };
     }
 
     match request.path.as_str() {
-        "/api/snapshot" => handle_snapshot(ram_monitor, process_monitor),
-        "/api/kill" if request.method == "POST" => {
-            handle_kill_process(&request.body, process_monitor, terminator)
+        "/api/snapshot" => {
+            if request.method != "GET" {
+                return method_not_allowed("GET, OPTIONS");
+            }
+            handle_snapshot(ram_monitor, process_monitor)
         }
-        "/api/health" => HttpResponse::json(
-            200,
-            "OK",
-            r#"{"status":"ok","service":"RAMView Local Agent","port":51888}"#.to_string(),
-        ),
+        "/api/kill" => {
+            if request.method != "POST" {
+                return method_not_allowed("POST, OPTIONS").without_cors();
+            }
+            let policy = policy.lock().map(|policy| policy.clone()).unwrap_or_default();
+            if !policy.allow_remote_kill {
+                return json_error(
+                    403,
+                    "Forbidden",
+                    "Remote process termination is disabled. Set \"AllowRemoteKill\": true in settings.json to enable it.",
+                )
+                .without_cors();
+            }
+            if policy.token.trim().is_empty()
+                || request.header("x-ramview-token").unwrap_or("") != policy.token
+            {
+                return json_error(
+                    403,
+                    "Forbidden",
+                    "Missing or invalid X-RamView-Token header",
+                )
+                .without_cors();
+            }
+            handle_kill_process(&request.body, terminator).without_cors()
+        }
+        "/api/health" => {
+            if request.method != "GET" {
+                return method_not_allowed("GET, OPTIONS");
+            }
+            let body = serde_json::json!({
+                "status": "ok",
+                "service": "RAMView Local Agent",
+                "port": port
+            })
+            .to_string();
+            HttpResponse::json(200, "OK", body)
+        }
         _ => HttpResponse::empty(404, "Not Found"),
     }
 }
@@ -270,24 +516,14 @@ fn handle_snapshot(ram_monitor: &RAMMonitor, process_monitor: &ProcessMonitor) -
 
     match serde_json::to_string(&payload) {
         Ok(json) => HttpResponse::json(200, "OK", json),
-        Err(error) => HttpResponse::json(
-            500,
-            "Internal Server Error",
-            error.to_string(),
-        ),
+        Err(error) => HttpResponse::json(500, "Internal Server Error", error.to_string()),
     }
 }
 
-fn handle_kill_process(
-    body: &[u8],
-    process_monitor: &ProcessMonitor,
-    terminator: &ProcessTerminator,
-) -> HttpResponse {
-    let _ = process_monitor;
-
+fn handle_kill_process(body: &[u8], terminator: &ProcessTerminator) -> HttpResponse {
     let json: serde_json::Value = match serde_json::from_slice(body) {
         Ok(value) => value,
-        Err(error) => return json_error(500, "Internal Server Error", &error.to_string()),
+        Err(error) => return json_error(400, "Bad Request", &error.to_string()),
     };
 
     let Some(pid_value) = json.get("pid") else {
@@ -295,7 +531,11 @@ fn handle_kill_process(
     };
 
     let Some(pid) = pid_value.as_u64() else {
-        return json_error(500, "Internal Server Error", "The JSON value could not be converted to System.Int32.");
+        return json_error(
+            400,
+            "Bad Request",
+            "The JSON value could not be converted to System.Int32.",
+        );
     };
     let pid = pid as u32;
 
@@ -341,10 +581,13 @@ fn json_error(status: u16, reason: &'static str, message: &str) -> HttpResponse 
 }
 
 fn write_response(stream: &mut TcpStream, response: &HttpResponse) {
-    let mut head = format!(
-        "HTTP/1.1 {} {}\r\nAccess-Control-Allow-Origin: *\r\nAccess-Control-Allow-Methods: GET, POST, OPTIONS\r\nAccess-Control-Allow-Headers: Content-Type\r\n",
-        response.status, response.reason
-    );
+    let mut head = format!("HTTP/1.1 {} {}\r\n", response.status, response.reason);
+    if response.cors {
+        head.push_str("Access-Control-Allow-Origin: *\r\nAccess-Control-Allow-Methods: GET, POST, OPTIONS\r\nAccess-Control-Allow-Headers: Content-Type\r\n");
+    }
+    for (name, value) in &response.extra_headers {
+        head.push_str(&format!("{name}: {value}\r\n"));
+    }
 
     if let Some(content_type) = response.content_type {
         head.push_str(&format!("Content-Type: {content_type}\r\n"));
@@ -398,9 +641,10 @@ impl From<&ProcessMemoryInfo> for ProcessDto {
             working_set64: info.working_set64,
             percentage_of_tracked: info.percentage_of_tracked,
             executable_path: info.executable_path.clone(),
-            icon_png_bytes: info.icon_png_bytes.as_ref().map(|bytes| {
-                base64::engine::general_purpose::STANDARD.encode(bytes)
-            }),
+            icon_png_bytes: info
+                .icon_png_bytes
+                .as_ref()
+                .map(|bytes| base64::engine::general_purpose::STANDARD.encode(bytes)),
             is_responding: info.is_responding,
             start_time: info.start_time.map(format_local),
             timestamp: format_utc(info.timestamp),

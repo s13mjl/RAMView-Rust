@@ -1,10 +1,10 @@
 use std::sync::atomic::{AtomicPtr, Ordering};
-use std::sync::{mpsc, Arc};
+use std::sync::{mpsc, Arc, Mutex};
 use std::time::Instant;
 
 use ramview_core::i18n::{tr, Language};
 use ramview_core::models::{ProcessMemoryInfo, APP_MODE_COMPACT_STRIP};
-use ramview_platform::api_server::LocalApiServer;
+use ramview_platform::api_server::{generate_api_token, ApiPolicy, LocalApiServer};
 use ramview_platform::icon_extractor::IconExtractor;
 use ramview_platform::process_monitor::ProcessMonitor;
 use ramview_platform::ram_monitor::RAMMonitor;
@@ -87,6 +87,7 @@ pub struct RamViewApp {
     pub vm: MainViewModel,
     pub terminator: Arc<ProcessTerminator>,
     pub api_server: Option<LocalApiServer>,
+    api_policy: Arc<Mutex<ApiPolicy>>,
     pub shell: Option<ShellService>,
     pub worker: Option<PollWorker>,
 
@@ -141,7 +142,11 @@ impl RamViewApp {
     fn new() -> Self {
         let mut settings = SettingsService::new(None);
         let had_settings_file = settings.settings_path().is_file();
-        let loaded = settings.load_settings();
+        let mut loaded = settings.load_settings();
+        if loaded.allow_remote_kill && loaded.api_token.trim().is_empty() {
+            loaded.api_token = generate_api_token();
+            let _ = settings.save_settings(loaded.clone());
+        }
         let language = loaded.language;
         let mut vm = MainViewModel::new(&loaded);
         vm.language = language;
@@ -159,6 +164,7 @@ impl RamViewApp {
             vm,
             terminator: Arc::new(ProcessTerminator::new()),
             api_server: None,
+            api_policy: Arc::new(Mutex::new(ApiPolicy::from_settings(&loaded))),
             shell: None,
             worker: None,
             scale: 1.0,
@@ -474,6 +480,7 @@ impl RamViewApp {
             ram_monitor.clone(),
             process_monitor.clone(),
             terminator.clone(),
+            self.api_policy.clone(),
         ));
 
         let waker: Arc<dyn Fn() + Send + Sync> = {
@@ -1270,6 +1277,9 @@ impl RamViewApp {
         settings.language = form.language;
 
         StartupManager::set_startup(settings.start_with_windows);
+        if let Ok(mut policy) = self.api_policy.lock() {
+            *policy = ApiPolicy::from_settings(&settings);
+        }
         let saved = self.settings.save_settings(settings.clone());
 
         self.set_language(form.language);

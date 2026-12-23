@@ -123,7 +123,12 @@ cargo test
 
 ## 本地 HTTP API
 
-默认监听 `127.0.0.1:51888` 与 `[::1]:51888`，所有响应带 CORS 头。
+默认监听 `127.0.0.1:51888` 与 `[::1]:51888`。
+
+- 每个请求都会校验 `Host` 头，只接受 `127.0.0.1:<port>`、`localhost:<port>`、`[::1]:<port>`，否则返回 `403`，防止 DNS rebinding 让恶意网页读取进程列表。
+- 请求体上限 64 KB（超出返回 `413`），同时最多处理 16 个连接（超出返回 `503`），请求头上限 1 MB。
+- 只读端点（`/api/snapshot`、`/api/health`）带 `Access-Control-Allow-Origin: *`；`/api/kill` 不返回任何 CORS 头。
+- 方法不匹配返回 `405`（带 `Allow` 头）。
 
 ### `GET /api/snapshot`
 
@@ -158,19 +163,24 @@ cargo test
 
 ### `POST /api/kill`
 
+默认关闭：`AllowRemoteKill` 默认为 `false`，调用返回 `403`。需要时在 `%LOCALAPPDATA%\RAMView\settings.json` 中设置 `"AllowRemoteKill": true` 后重启，服务会自动生成随机令牌并写入 `"ApiToken"`；调用时必须在请求头带上 `X-RamView-Token: <ApiToken>`（该自定义头不开放给跨域网页）：
+
 ```powershell
 curl.exe -X POST http://localhost:51888/api/kill `
   -H "Content-Type: application/json" `
+  -H "X-RamView-Token: <ApiToken>" `
   -d "{\"pid\":1234}"
 ```
 
-成功：`{"success":true,"message":"Process 'chrome' (PID 1234) terminated"}`；受保护进程返回 403。
+成功：`{"success":true,"message":"Process 'chrome' (PID 1234) terminated"}`；受保护进程返回 403；非法 JSON 或缺少 `pid` 返回 400。`"LocalApiEnabled": false` 可完全关闭本地 API（不监听端口）。
 
 ### `GET /api/health`
 
 ```json
 {"status":"ok","service":"RAMView Local Agent","port":51888}
 ```
+
+`port` 字段与实际监听端口一致（`start_on_port` 改端口后同步变化）。
 
 原项目的 `web/` 网页可视化前端可以直接连接本服务（接口字段与 CORS 行为保持一致）。
 
@@ -201,7 +211,10 @@ curl.exe -X POST http://localhost:51888/api/kill `
   "CriticalMemoryThresholdPercent": 90.0,
   "Theme": "Dark",
   "FilterPreset": "All",
-  "GlobalHotkey": "Ctrl+Shift+R"
+  "GlobalHotkey": "Ctrl+Shift+R",
+  "LocalApiEnabled": true,
+  "AllowRemoteKill": false,
+  "ApiToken": ""
 }
 ```
 
@@ -248,7 +261,7 @@ curl.exe -X POST http://localhost:51888/api/kill `
 
 - 进程终止前会重新校验名称与 PID，命中白名单直接拒绝。
 - 结束进程使用 `Kill(entireProcessTree: true)` 等价语义：先终止子进程再终止目标进程，并最多等待 2 秒。
-- 本地 API 仅绑定回环地址，并带有独立的受保护进程名单；终止失败返回 403/500 与原因。
+- 本地 API 仅绑定回环地址并校验 `Host` 头；`/api/kill` 默认关闭（`AllowRemoteKill=false`），开启后需 `X-RamView-Token` 令牌且不返回 CORS 头；带独立的受保护进程名单，终止失败返回 403/500 与原因。
 
 ---
 

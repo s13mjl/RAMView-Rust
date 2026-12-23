@@ -147,6 +147,9 @@ pub struct AppSettings {
     pub filter_preset: String,
     pub global_hotkey: String,
     pub language: Language,
+    pub local_api_enabled: bool,
+    pub allow_remote_kill: bool,
+    pub api_token: String,
 }
 
 impl Default for AppSettings {
@@ -173,6 +176,9 @@ impl Default for AppSettings {
             filter_preset: "All".to_string(),
             global_hotkey: "Ctrl+Shift+R".to_string(),
             language: Language::default(),
+            local_api_enabled: true,
+            allow_remote_kill: false,
+            api_token: String::new(),
         }
     }
 }

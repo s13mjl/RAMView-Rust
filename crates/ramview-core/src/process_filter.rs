@@ -56,10 +56,12 @@ pub fn group_processes(processes: Vec<ProcessMemoryInfo>) -> Vec<ProcessMemoryIn
         }
 
         let total_working_set: i64 = group.iter().map(|x| x.working_set64).sum();
+        let total_private: i64 = group.iter().map(|x| x.private_bytes).sum();
         result.push(ProcessMemoryInfo {
             process_id: primary.process_id,
             process_name: primary.process_name.clone(),
             working_set64: total_working_set,
+            private_bytes: total_private,
             percentage_of_tracked: 0.0,
             executable_path: primary.executable_path.clone(),
             icon_png_bytes: None,

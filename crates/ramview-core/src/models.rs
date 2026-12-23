@@ -30,6 +30,9 @@ pub struct ProcessMemoryInfo {
     pub process_id: u32,
     pub process_name: String,
     pub working_set64: i64,
+    /// Private commit bytes (GetProcessMemoryInfo PrivateUsage): excludes
+    /// shared pages, so grouped totals stay comparable to Task Manager.
+    pub private_bytes: i64,
     pub percentage_of_tracked: f64,
     pub executable_path: Option<String>,
     /// Shared icon bytes: cache hits and per-poll hand-offs clone only the Arc.
@@ -46,6 +49,7 @@ impl ProcessMemoryInfo {
             process_id,
             process_name: process_name.into(),
             working_set64,
+            private_bytes: 0,
             percentage_of_tracked: 0.0,
             executable_path: None,
             icon_png_bytes: None,

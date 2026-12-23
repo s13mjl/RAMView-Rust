@@ -1,3 +1,4 @@
+use std::collections::VecDeque;
 use std::sync::mpsc::{channel, Receiver, RecvTimeoutError, Sender, TryRecvError};
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
@@ -8,6 +9,9 @@ use ramview_core::models::AppSettings;
 use ramview_platform::api_server::{publish_snapshot, SharedSnapshot, SnapshotCache};
 use ramview_platform::process_monitor::ProcessMonitor;
 use ramview_platform::ram_monitor::RAMMonitor;
+
+/// Number of system memory usage samples kept for the HUD trend line / API history.
+pub const HISTORY_CAPACITY: usize = 120;
 
 /// Snapshot of the settings the polling cycle reads, exactly like
 /// MainViewModel.PollAsync reading _settingsService.CurrentSettings.
@@ -53,6 +57,7 @@ impl PollWorker {
         let thread_config = shared_config.clone();
         let handle = std::thread::spawn(move || {
             let mut next_poll = Instant::now() + Duration::from_millis(150);
+            let mut history: VecDeque<f32> = VecDeque::with_capacity(HISTORY_CAPACITY);
 
             loop {
                 let timeout = next_poll.saturating_duration_since(Instant::now());
@@ -77,6 +82,7 @@ impl PollWorker {
                     &process_monitor,
                     &thread_config,
                     &snapshot_cache,
+                    &mut history,
                     &result_tx,
                     &wake_ui,
                 ) {
@@ -132,6 +138,7 @@ fn poll_once(
     process_monitor: &ProcessMonitor,
     shared_config: &Arc<Mutex<PollConfig>>,
     snapshot_cache: &SnapshotCache,
+    history: &mut VecDeque<f32>,
     result_tx: &Sender<Polled>,
     wake_ui: &Arc<dyn Fn() + Send + Sync>,
 ) -> bool {
@@ -157,9 +164,17 @@ fn poll_once(
         &config.settings,
     );
 
+    let usage_percentage = snapshot.system_memory_usage_percentage();
+    history.push_back(usage_percentage as f32);
+    while history.len() > HISTORY_CAPACITY {
+        history.pop_front();
+    }
+
     // Publish for the local API before waking the UI: /api/snapshot reads this
     // cache instead of re-enumerating processes and windows on every request.
-    let shared = Arc::new(SharedSnapshot::new(snapshot, process_list, visual_state));
+    let mut shared = SharedSnapshot::new(snapshot, process_list, visual_state);
+    shared.history = history.iter().copied().collect();
+    let shared = Arc::new(shared);
     publish_snapshot(snapshot_cache, shared.clone());
 
     if result_tx.send(Polled { shared }).is_err() {

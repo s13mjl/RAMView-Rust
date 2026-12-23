@@ -4,13 +4,15 @@ use ramview_core::algorithms::{SquarifiedTreemap, TreemapRectangle};
 use ramview_core::i18n::{tr, Language};
 use ramview_core::memory_calculator::MemoryCalculator;
 use ramview_core::models::{
-    AppSettings, MemorySnapshot, ProcessMemoryInfo, SystemMemoryVisualState,
+    format_bytes, AppSettings, MemorySnapshot, ProcessMemoryInfo, SystemMemoryVisualState,
     APP_MODE_COMPACT_STRIP, APP_MODE_OVERLAY,
 };
 
 /// 1:1 port of RAMView.Core.ViewModels.MainViewModel state and layout rules.
 pub struct MainViewModel {
     pub snapshot: Option<MemorySnapshot>,
+    /// Recent system memory usage percentages, oldest first (for the HUD trend line).
+    pub memory_history: Vec<f32>,
     pub treemap_items: Vec<TreemapRectangle>,
     /// Shared with the poll worker / API snapshot: a poll cycle hands over an Arc.
     pub processes: Arc<Vec<ProcessMemoryInfo>>,
@@ -34,6 +36,7 @@ impl MainViewModel {
     pub fn new(settings: &AppSettings) -> Self {
         Self {
             snapshot: None,
+            memory_history: Vec::new(),
             treemap_items: Vec::new(),
             processes: Arc::new(Vec::new()),
             selected_process: None,
@@ -141,6 +144,11 @@ impl MainViewModel {
             "{}: {}\n",
             tr(t, "Working Set", "内存占用"),
             selected.formatted_memory()
+        ));
+        info.push_str(&format!(
+            "{}: {}\n",
+            tr(t, "Private Bytes", "私有字节"),
+            format_bytes(selected.private_bytes)
         ));
         info.push_str(&format!(
             "{}: {}\n",

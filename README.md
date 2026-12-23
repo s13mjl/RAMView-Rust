@@ -19,7 +19,8 @@ RAM VIEW-Rust 把实时的物理内存占用画成一块块半透明玻璃方块
 - **双显示模式**：浮层 HUD（可拖动 / 可缩放）与紧凑任务条（横向滚动）。
 - **防霸占与最小面积（§6）**：默认最小视觉面积 20 MB，最大单块占比 60%，可在设置中调节。
 - **搜索与筛选**：即时子串搜索、`All / Apps / System / Highest` 预设。
-- **进程详情**：点击方块查看 PID、Working Set、占比、实例数、路径，可打开所在目录、复制信息、结束进程。
+- **进程详情**：点击方块查看 PID、Working Set、私有字节（PrivateUsage）、占比、实例数、路径，可打开所在目录、复制信息、结束进程。
+- **内存走势**：轮询线程保留最近 120 个系统内存使用率采样点，HUD 标题区的内存卡片内绘制最近 60 点的走势折线。
 - **临界进程保护（§23）**：`System / Idle / csrss / wininit / services / smss / lsass / dwm / svchost` 等一律拒绝终止；PID 0/4 直接拦截。
 - **玻璃 HUD**：分层窗口整体透明度、置顶、锁定位置、点击穿透（Ghost）。
 - **托盘 + 全局热键**：托盘菜单（显示/隐藏、紧凑模式、Ghost、设置、刷新、退出）、实时内存 Tooltip、气泡提示；`Ctrl+Shift+R` 切换显示。
@@ -150,11 +151,13 @@ cargo test
   "formattedTotal": "31.92 GB",
   "formattedUsed": "20.38 GB",
   "formattedAvailable": "11.54 GB",
+  "history": [63.2, 63.8, 64.1],
   "processes": [
     {
       "processId": 1234,
       "processName": "chrome",
       "workingSet64": 912345678,
+      "privateBytes": 701234567,
       "percentageOfTracked": 12.4,
       "executablePath": "C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe",
       "iconPngBytes": "<base64>",
@@ -169,7 +172,7 @@ cargo test
 }
 ```
 
-响应携带 `ETag`（基于该次采样的时间戳）；客户端带 `If-None-Match` 再次请求且快照未更新时返回 `304 Not Modified`。快照直接复用轮询线程最近一次采样结果，不再为每个请求重新枚举进程和窗口；图标字节以共享引用传递，base64 每个快照最多编码一次。加 `?icons=0` 可跳过图标字段。
+响应携带 `ETag`（基于该次采样的时间戳）；客户端带 `If-None-Match` 再次请求且快照未更新时返回 `304 Not Modified`。快照直接复用轮询线程最近一次采样结果，不再为每个请求重新枚举进程和窗口；图标字节以共享引用传递，base64 每个快照最多编码一次。加 `?icons=0` 可跳过图标字段。`history` 为最近最多 120 个系统内存使用率采样（百分比，旧→新）；每个进程的 `privateBytes` 来自 `GetProcessMemoryInfo` 的 `PrivateUsage`（不含共享页，同名分组求和时不会重复计算共享内存）。
 
 ### `POST /api/kill`
 

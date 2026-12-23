@@ -9,9 +9,39 @@ use ramview_core::process_filter::{
 };
 use ramview_core::process_name::normalize_process_name;
 use sysinfo::{Pid, ProcessRefreshKind, ProcessesToUpdate, System, UpdateKind};
+use windows::Win32::Foundation::CloseHandle;
+use windows::Win32::System::ProcessStatus::{
+    GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS, PROCESS_MEMORY_COUNTERS_EX,
+};
+use windows::Win32::System::Threading::{OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION};
 
 use crate::icon_extractor::IconExtractor;
 use crate::responding::{main_windows_by_pid, window_responding};
+
+/// Reads the process private commit bytes (PrivateUsage). Returns 0 when the
+/// process cannot be opened (protected / elevated / already exited).
+fn private_bytes_for_pid(pid: u32) -> i64 {
+    unsafe {
+        let Ok(handle) = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) else {
+            return 0;
+        };
+        let mut counters = PROCESS_MEMORY_COUNTERS_EX {
+            cb: std::mem::size_of::<PROCESS_MEMORY_COUNTERS_EX>() as u32,
+            ..Default::default()
+        };
+        let result = GetProcessMemoryInfo(
+            handle,
+            &mut counters as *mut PROCESS_MEMORY_COUNTERS_EX as *mut PROCESS_MEMORY_COUNTERS,
+            std::mem::size_of::<PROCESS_MEMORY_COUNTERS_EX>() as u32,
+        );
+        let _ = CloseHandle(handle);
+        if result.is_ok() {
+            counters.PrivateUsage as i64
+        } else {
+            0
+        }
+    }
+}
 
 /// Resilient process monitoring service: enumerates processes, aggregates Working Set
 /// memory, filters/groups, and attaches icons for the visible top items.
@@ -103,6 +133,7 @@ impl ProcessMonitor {
             };
 
             let mut info = ProcessMemoryInfo::new(process_id, process_name, working_set);
+            info.private_bytes = private_bytes_for_pid(process_id);
             info.executable_path = executable_path;
             info.is_responding = is_responding;
             info.start_time = start_time;

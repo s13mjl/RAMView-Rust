@@ -1,6 +1,8 @@
 use ramview_core::algorithms::TreemapRectangle;
 use ramview_core::i18n::{tr, Language};
-use ramview_core::models::{ProcessMemoryInfo, SystemMemoryVisualState, APP_MODE_COMPACT_STRIP};
+use ramview_core::models::{
+    format_bytes, ProcessMemoryInfo, SystemMemoryVisualState, APP_MODE_COMPACT_STRIP,
+};
 use windows::Win32::Foundation::{POINT, RECT};
 use windows::Win32::UI::WindowsAndMessaging::IsZoomed;
 
@@ -195,11 +197,15 @@ fn paint_header(ctx: &mut PaintCtx, layout: &layout::Layout) {
     } else {
         surface.text_width(&usage, usage_font) + s(6.0)
     };
+    // Sparkline slot inside the RAM card, only when there are ≥2 samples.
+    let history = &vm.memory_history;
+    let spark_width = if history.len() >= 2 { s(56.0) } else { 0 };
+    let spark_gap = if spark_width > 0 { s(8.0) } else { 0 };
     let card_height = s(32.0);
     let card = RECT {
         left: x,
         top: center_y - card_height / 2,
-        right: x + summary_width + usage_width + s(18.0),
+        right: x + summary_width + usage_width + spark_gap + spark_width + s(18.0),
         bottom: center_y + card_height / 2,
     };
 
@@ -243,7 +249,7 @@ fn paint_header(ctx: &mut PaintCtx, layout: &layout::Layout) {
         let bar = RECT {
             left: card.left + s(9.0),
             top: card.bottom - s(7.0),
-            right: card.right - s(9.0),
+            right: card.right - s(9.0) - spark_gap - spark_width,
             bottom: card.bottom - s(4.0),
         };
         surface.fill(bar, over(HUD, WHITE, 0x25));
@@ -264,6 +270,16 @@ fn paint_header(ctx: &mut PaintCtx, layout: &layout::Layout) {
                     ACCENT,
                 );
             }
+        }
+
+        if spark_width > 0 {
+            let spark = RECT {
+                left: card.right - s(9.0) - spark_width,
+                top: card.top + s(7.0),
+                right: card.right - s(9.0),
+                bottom: card.bottom - s(9.0),
+            };
+            paint_sparkline(surface, spark, history, ACCENT_LIGHT, scale);
         }
     }
 
@@ -399,6 +415,45 @@ fn paint_header(ctx: &mut PaintCtx, layout: &layout::Layout) {
         // Not enough room: drop the search field but keep the card and actions.
         search.focused = false;
         search.box_rect = None;
+    }
+}
+
+/// Draws the recent system-memory usage trend (up to the last 60 samples) inside `rect`.
+fn paint_sparkline(surface: &Surface, rect: RECT, samples: &[f32], color: Rgb, scale: f32) {
+    if samples.len() < 2 {
+        return;
+    }
+    let width = rect.right - rect.left;
+    let height = rect.bottom - rect.top;
+    if width < 4 || height < 4 {
+        return;
+    }
+    let max_points = 60usize;
+    let samples = if samples.len() > max_points {
+        &samples[samples.len() - max_points..]
+    } else {
+        samples
+    };
+
+    let mut lo = samples.iter().copied().fold(f32::INFINITY, f32::min);
+    let mut hi = samples.iter().copied().fold(f32::NEG_INFINITY, f32::max);
+    if hi - lo < 10.0 {
+        let mid = (hi + lo) / 2.0;
+        lo = mid - 5.0;
+        hi = mid + 5.0;
+    }
+    let span = (hi - lo).max(1.0);
+    let last = (samples.len() - 1) as f32;
+
+    let mut previous: Option<(f32, f32)> = None;
+    for (index, value) in samples.iter().enumerate() {
+        let x = rect.left as f32 + width as f32 * index as f32 / last;
+        let normalized = ((value - lo) / span).clamp(0.0, 1.0);
+        let y = rect.bottom as f32 - normalized * height as f32;
+        if let Some((px, py)) = previous {
+            surface.line_f32(px, py, x, y, color, (1.2 * scale).max(1.0));
+        }
+        previous = Some((x, y));
     }
 }
 
@@ -1449,7 +1504,7 @@ fn paint_detail_modal(ctx: &mut PaintCtx, canvas: RECT) {
     let lang = ctx.vm.language;
 
     let card_width = s(380.0).min(canvas.right - canvas.left - s(8.0));
-    let card_height = s(250.0).min(canvas.bottom - canvas.top - s(8.0));
+    let card_height = s(276.0).min(canvas.bottom - canvas.top - s(8.0));
     if card_width < s(80.0) || card_height < s(80.0) {
         return;
     }
@@ -1592,6 +1647,32 @@ fn paint_detail_modal(ctx: &mut PaintCtx, canvas: RECT) {
     );
     ctx.surface.text(
         &process.formatted_memory(),
+        RECT {
+            left: row_left,
+            top: row_top,
+            right: row_right,
+            bottom: row_top + s(18.0),
+        },
+        value_font,
+        SKY,
+        TextOpts::right(false),
+    );
+
+    row_top += s(20.0);
+    ctx.surface.text(
+        tr(lang, "Private Bytes:", "私有字节："),
+        RECT {
+            left: row_left,
+            top: row_top,
+            right: row_right,
+            bottom: row_top + s(18.0),
+        },
+        label_font,
+        TEXT_MUTED,
+        TextOpts::left(false),
+    );
+    ctx.surface.text(
+        &format_bytes(process.private_bytes),
         RECT {
             left: row_left,
             top: row_top,

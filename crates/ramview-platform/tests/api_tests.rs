@@ -178,7 +178,11 @@ fn snapshot_returns_process_payload_with_cors() {
     assert!(header(&response, "ETag").is_some());
     let payload: serde_json::Value = serde_json::from_str(body(&response)).unwrap();
     assert!(payload["totalPhysicalBytes"].as_u64().unwrap() > 0);
-    assert!(payload["processes"].is_array());
+    let processes = payload["processes"].as_array().unwrap();
+    if let Some(first) = processes.first() {
+        assert!(first["privateBytes"].is_i64() || first["privateBytes"].is_u64());
+    }
+    assert!(payload["history"].is_array());
 }
 
 #[test]

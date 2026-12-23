@@ -29,6 +29,13 @@ pub fn record(context: &str, detail: impl std::fmt::Display) {
     }
 }
 
+/// Drops all recorded entries.
+pub fn clear() {
+    if let Ok(mut entries) = ENTRIES.lock() {
+        entries.clear();
+    }
+}
+
 /// Most recent entries, oldest first.
 pub fn snapshot() -> Vec<String> {
     ENTRIES
@@ -74,6 +81,7 @@ mod tests {
     #[test]
     fn ring_keeps_only_the_most_recent_entries() {
         let _guard = TEST_LOCK.lock().unwrap_or_else(|error| error.into_inner());
+        clear();
         for index in 0..(CAPACITY + 5) {
             record("test-ring", index);
         }
@@ -88,6 +96,7 @@ mod tests {
     #[test]
     fn win_macro_records_errors_only() {
         let _guard = TEST_LOCK.lock().unwrap_or_else(|error| error.into_inner());
+        clear();
         let before = snapshot().len();
         let ok: Result<u32, &str> = Ok(1);
         assert_eq!(win!("test-macro-ok", ok), Ok(1));

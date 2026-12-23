@@ -29,6 +29,8 @@ pub struct SharedSnapshot {
     pub snapshot: MemorySnapshot,
     pub processes: Arc<Vec<ProcessMemoryInfo>>,
     pub visual_state: SystemMemoryVisualState,
+    /// System memory usage percentage samples, oldest first (up to 120 points).
+    pub history: Vec<f32>,
     encoded_icons: OnceLock<Vec<Option<String>>>,
 }
 
@@ -42,6 +44,7 @@ impl SharedSnapshot {
             snapshot,
             processes: Arc::new(processes),
             visual_state,
+            history: Vec::new(),
             encoded_icons: OnceLock::new(),
         }
     }
@@ -641,6 +644,7 @@ fn handle_snapshot(
         formatted_total: memory.formatted_total(),
         formatted_used: memory.formatted_used(),
         formatted_available: memory.formatted_available(),
+        history: &shared.history,
         processes,
     };
 
@@ -747,6 +751,8 @@ struct SnapshotPayload<'a> {
     formatted_total: String,
     formatted_used: String,
     formatted_available: String,
+    /// Recent system memory usage percentages (oldest first).
+    history: &'a [f32],
     processes: Vec<ProcessDto<'a>>,
 }
 
@@ -756,6 +762,7 @@ struct ProcessDto<'a> {
     process_id: u32,
     process_name: &'a str,
     working_set64: i64,
+    private_bytes: i64,
     percentage_of_tracked: f64,
     executable_path: Option<&'a str>,
     icon_png_bytes: Option<&'a str>,
@@ -773,6 +780,7 @@ impl<'a> ProcessDto<'a> {
             process_id: info.process_id,
             process_name: &info.process_name,
             working_set64: info.working_set64,
+            private_bytes: info.private_bytes,
             percentage_of_tracked: info.percentage_of_tracked,
             executable_path: info.executable_path.as_deref(),
             icon_png_bytes,

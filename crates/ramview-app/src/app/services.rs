@@ -148,6 +148,7 @@ impl RamViewApp {
     pub(super) fn apply_polled(&mut self, polled: Polled) {
         let shared = polled.shared;
         self.vm.snapshot = Some(shared.snapshot.clone());
+        self.vm.memory_history = shared.history.clone();
         self.vm.processes = shared.processes.clone();
         self.vm.visual_state = shared.visual_state;
         self.recalc_layout();

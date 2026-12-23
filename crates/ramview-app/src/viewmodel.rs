@@ -1,3 +1,5 @@
+use std::sync::Arc;
+
 use ramview_core::algorithms::{SquarifiedTreemap, TreemapRectangle};
 use ramview_core::i18n::{tr, Language};
 use ramview_core::memory_calculator::MemoryCalculator;
@@ -10,7 +12,8 @@ use ramview_core::models::{
 pub struct MainViewModel {
     pub snapshot: Option<MemorySnapshot>,
     pub treemap_items: Vec<TreemapRectangle>,
-    pub processes: Vec<ProcessMemoryInfo>,
+    /// Shared with the poll worker / API snapshot: a poll cycle hands over an Arc.
+    pub processes: Arc<Vec<ProcessMemoryInfo>>,
     pub selected_process: Option<ProcessMemoryInfo>,
     pub search_text: String,
     pub filter_preset: String,
@@ -32,7 +35,7 @@ impl MainViewModel {
         Self {
             snapshot: None,
             treemap_items: Vec::new(),
-            processes: Vec::new(),
+            processes: Arc::new(Vec::new()),
             selected_process: None,
             search_text: String::new(),
             filter_preset: settings.filter_preset.clone(),
@@ -58,7 +61,7 @@ impl MainViewModel {
         }
 
         let weighted = MemoryCalculator::calculate_layout_weights(
-            &self.processes,
+            self.processes.as_slice(),
             settings.min_memory_floor_bytes,
             settings.anti_dominance_max_area_share,
         );

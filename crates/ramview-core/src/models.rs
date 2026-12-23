@@ -1,3 +1,5 @@
+use std::sync::Arc;
+
 use chrono::{DateTime, Local, Utc};
 use serde::{Deserialize, Serialize};
 
@@ -30,7 +32,8 @@ pub struct ProcessMemoryInfo {
     pub working_set64: i64,
     pub percentage_of_tracked: f64,
     pub executable_path: Option<String>,
-    pub icon_png_bytes: Option<Vec<u8>>,
+    /// Shared icon bytes: cache hits and per-poll hand-offs clone only the Arc.
+    pub icon_png_bytes: Option<Arc<[u8]>>,
     pub is_responding: bool,
     pub start_time: Option<DateTime<Local>>,
     pub timestamp: DateTime<Utc>,

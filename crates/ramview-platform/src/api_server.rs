@@ -1,13 +1,15 @@
 use std::io::{Read, Write};
 use std::net::{SocketAddr, TcpListener, TcpStream};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock, RwLock};
 use std::thread::JoinHandle;
 use std::time::Duration;
 
 use base64::Engine;
 use chrono::{DateTime, Local, Utc};
-use ramview_core::models::{AppSettings, ProcessMemoryInfo};
+use ramview_core::models::{
+    AppSettings, MemorySnapshot, ProcessMemoryInfo, SystemMemoryVisualState,
+};
 use ramview_core::terminate::is_api_protected;
 use serde::Serialize;
 
@@ -19,6 +21,57 @@ const DEFAULT_PORT: u16 = 51888;
 const MAX_HEADER_BYTES: usize = 1024 * 1024;
 const MAX_BODY_BYTES: usize = 64 * 1024;
 const MAX_CONNECTIONS: usize = 16;
+
+/// One completed poll cycle shared by the HUD and the local API.
+/// Icon bytes are `Arc<[u8]>` and their base64 forms are computed at most once
+/// per snapshot, on first API request.
+pub struct SharedSnapshot {
+    pub snapshot: MemorySnapshot,
+    pub processes: Arc<Vec<ProcessMemoryInfo>>,
+    pub visual_state: SystemMemoryVisualState,
+    encoded_icons: OnceLock<Vec<Option<String>>>,
+}
+
+impl SharedSnapshot {
+    pub fn new(
+        snapshot: MemorySnapshot,
+        processes: Vec<ProcessMemoryInfo>,
+        visual_state: SystemMemoryVisualState,
+    ) -> Self {
+        Self {
+            snapshot,
+            processes: Arc::new(processes),
+            visual_state,
+            encoded_icons: OnceLock::new(),
+        }
+    }
+
+    pub fn encoded_icons(&self) -> &[Option<String>] {
+        self.encoded_icons.get_or_init(|| {
+            self.processes
+                .iter()
+                .map(|info| {
+                    info.icon_png_bytes.as_ref().map(|bytes| {
+                        base64::engine::general_purpose::STANDARD.encode(&bytes[..])
+                    })
+                })
+                .collect()
+        })
+    }
+}
+
+/// Latest published snapshot; the poll worker writes, the API server reads.
+pub type SnapshotCache = Arc<RwLock<Option<Arc<SharedSnapshot>>>>;
+
+pub fn new_snapshot_cache() -> SnapshotCache {
+    Arc::new(RwLock::new(None))
+}
+
+pub fn publish_snapshot(cache: &SnapshotCache, shared: Arc<SharedSnapshot>) {
+    if let Ok(mut guard) = cache.write() {
+        *guard = Some(shared);
+    }
+}
 
 /// Runtime policy for the local HTTP API, mirrored from settings.json.
 #[derive(Clone, Debug, PartialEq)]
@@ -94,15 +147,24 @@ impl LocalApiServer {
         ram_monitor: Arc<RAMMonitor>,
         process_monitor: Arc<ProcessMonitor>,
         terminator: Arc<ProcessTerminator>,
+        cache: SnapshotCache,
         policy: Arc<Mutex<ApiPolicy>>,
     ) -> Self {
-        Self::start_on_port(ram_monitor, process_monitor, terminator, DEFAULT_PORT, policy)
+        Self::start_on_port(
+            ram_monitor,
+            process_monitor,
+            terminator,
+            cache,
+            DEFAULT_PORT,
+            policy,
+        )
     }
 
     pub fn start_on_port(
         ram_monitor: Arc<RAMMonitor>,
         process_monitor: Arc<ProcessMonitor>,
         terminator: Arc<ProcessTerminator>,
+        cache: SnapshotCache,
         port: u16,
         policy: Arc<Mutex<ApiPolicy>>,
     ) -> Self {
@@ -142,6 +204,7 @@ impl LocalApiServer {
                 let ram = ram_monitor.clone();
                 let monitor = process_monitor.clone();
                 let term = terminator.clone();
+                let cache = cache.clone();
                 let policy = policy.clone();
 
                 threads.push(std::thread::spawn(move || {
@@ -166,6 +229,7 @@ impl LocalApiServer {
                                 let ram = ram.clone();
                                 let monitor = monitor.clone();
                                 let term = term.clone();
+                                let cache = cache.clone();
                                 let policy = policy.clone();
                                 std::thread::spawn(move || {
                                     let _guard = guard;
@@ -179,6 +243,7 @@ impl LocalApiServer {
                                         &ram,
                                         &monitor,
                                         &term,
+                                        &cache,
                                         bound_port,
                                         &policy,
                                     );
@@ -232,6 +297,7 @@ impl Drop for ActiveGuard {
 struct HttpRequest {
     method: String,
     path: String,
+    query: String,
     headers: Vec<(String, String)>,
     body: Vec<u8>,
 }
@@ -242,6 +308,17 @@ impl HttpRequest {
             .iter()
             .find(|(key, _)| key == name)
             .map(|(_, value)| value.as_str())
+    }
+
+    fn query_param(&self, name: &str) -> Option<&str> {
+        self.query.split('&').find_map(|pair| {
+            let (key, value) = pair.split_once('=')?;
+            if key.eq_ignore_ascii_case(name) {
+                Some(value)
+            } else {
+                None
+            }
+        })
     }
 }
 
@@ -295,6 +372,7 @@ fn handle_connection(
     ram_monitor: &RAMMonitor,
     process_monitor: &ProcessMonitor,
     terminator: &ProcessTerminator,
+    cache: &SnapshotCache,
     port: u16,
     policy: &Arc<Mutex<ApiPolicy>>,
 ) {
@@ -324,7 +402,15 @@ fn handle_connection(
         }
     };
 
-    let response = route(&request, port, policy, ram_monitor, process_monitor, terminator);
+    let response = route(
+        &request,
+        port,
+        policy,
+        cache,
+        ram_monitor,
+        process_monitor,
+        terminator,
+    );
     write_response(&mut stream, &response);
 }
 
@@ -360,11 +446,10 @@ fn read_request(stream: &mut TcpStream) -> Result<HttpRequest, ReadError> {
         return Err(ReadError::BadRequest);
     }
 
-    let path = target
-        .split('?')
-        .next()
-        .unwrap_or("/")
-        .to_lowercase();
+    let (path, query) = match target.split_once('?') {
+        Some((path, query)) => (path.to_lowercase(), query.to_string()),
+        None => (target.to_lowercase(), String::new()),
+    };
 
     let mut headers = Vec::new();
     for line in lines {
@@ -400,6 +485,7 @@ fn read_request(stream: &mut TcpStream) -> Result<HttpRequest, ReadError> {
     Ok(HttpRequest {
         method,
         path,
+        query,
         headers,
         body,
     })
@@ -432,6 +518,7 @@ fn route(
     request: &HttpRequest,
     port: u16,
     policy: &Arc<Mutex<ApiPolicy>>,
+    cache: &SnapshotCache,
     ram_monitor: &RAMMonitor,
     process_monitor: &ProcessMonitor,
     terminator: &ProcessTerminator,
@@ -455,7 +542,7 @@ fn route(
             if request.method != "GET" {
                 return method_not_allowed("GET, OPTIONS");
             }
-            handle_snapshot(ram_monitor, process_monitor)
+            handle_snapshot(cache, ram_monitor, process_monitor, request)
         }
         "/api/kill" => {
             if request.method != "POST" {
@@ -498,10 +585,59 @@ fn route(
     }
 }
 
-fn handle_snapshot(ram_monitor: &RAMMonitor, process_monitor: &ProcessMonitor) -> HttpResponse {
-    let memory = ram_monitor.get_system_memory_snapshot();
+fn build_fallback_snapshot(
+    ram_monitor: &RAMMonitor,
+    process_monitor: &ProcessMonitor,
+) -> SharedSnapshot {
+    let mut snapshot = ram_monitor.get_system_memory_snapshot();
     let processes = process_monitor.get_processes(true, true, "All");
+    snapshot.total_tracked_bytes = processes.iter().map(|process| process.working_set64).sum();
+    SharedSnapshot::new(snapshot, processes, SystemMemoryVisualState::Normal)
+}
 
+fn handle_snapshot(
+    cache: &SnapshotCache,
+    ram_monitor: &RAMMonitor,
+    process_monitor: &ProcessMonitor,
+    request: &HttpRequest,
+) -> HttpResponse {
+    // Reuse the poll worker's latest snapshot; only fall back to a direct
+    // enumeration if no poll has completed yet (first ~150 ms after startup).
+    let cached = cache
+        .read()
+        .ok()
+        .and_then(|guard| guard.clone());
+    let shared = cached.unwrap_or_else(|| Arc::new(build_fallback_snapshot(ram_monitor, process_monitor)));
+
+    let etag = format!("\"{}\"", shared.snapshot.timestamp.timestamp_millis());
+    if let Some(if_none_match) = request.header("if-none-match") {
+        if if_none_match.trim() == etag {
+            let mut response = HttpResponse::empty(304, "Not Modified");
+            response.extra_headers.push(("ETag".to_string(), etag));
+            return response;
+        }
+    }
+
+    let include_icons = request
+        .query_param("icons")
+        .map(|value| value != "0" && !value.eq_ignore_ascii_case("false"))
+        .unwrap_or(true);
+    let encoded_icons = shared.encoded_icons();
+    let processes: Vec<ProcessDto<'_>> = shared
+        .processes
+        .iter()
+        .enumerate()
+        .map(|(index, info)| {
+            let icon = if include_icons {
+                encoded_icons.get(index).and_then(|value| value.as_deref())
+            } else {
+                None
+            };
+            ProcessDto::from_process(info, icon)
+        })
+        .collect();
+
+    let memory = &shared.snapshot;
     let payload = SnapshotPayload {
         total_physical_bytes: memory.total_physical_bytes,
         used_physical_bytes: memory.used_physical_bytes,
@@ -511,11 +647,15 @@ fn handle_snapshot(ram_monitor: &RAMMonitor, process_monitor: &ProcessMonitor) -
         formatted_total: memory.formatted_total(),
         formatted_used: memory.formatted_used(),
         formatted_available: memory.formatted_available(),
-        processes: processes.iter().map(ProcessDto::from).collect(),
+        processes,
     };
 
     match serde_json::to_string(&payload) {
-        Ok(json) => HttpResponse::json(200, "OK", json),
+        Ok(json) => {
+            let mut response = HttpResponse::json(200, "OK", json);
+            response.extra_headers.push(("ETag".to_string(), etag));
+            response
+        }
         Err(error) => HttpResponse::json(500, "Internal Server Error", error.to_string()),
     }
 }
@@ -604,7 +744,7 @@ fn write_response(stream: &mut TcpStream, response: &HttpResponse) {
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
-struct SnapshotPayload {
+struct SnapshotPayload<'a> {
     total_physical_bytes: u64,
     used_physical_bytes: u64,
     available_physical_bytes: u64,
@@ -613,18 +753,18 @@ struct SnapshotPayload {
     formatted_total: String,
     formatted_used: String,
     formatted_available: String,
-    processes: Vec<ProcessDto>,
+    processes: Vec<ProcessDto<'a>>,
 }
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
-struct ProcessDto {
+struct ProcessDto<'a> {
     process_id: u32,
-    process_name: String,
+    process_name: &'a str,
     working_set64: i64,
     percentage_of_tracked: f64,
-    executable_path: Option<String>,
-    icon_png_bytes: Option<String>,
+    executable_path: Option<&'a str>,
+    icon_png_bytes: Option<&'a str>,
     is_responding: bool,
     start_time: Option<String>,
     timestamp: String,
@@ -633,18 +773,15 @@ struct ProcessDto {
     formatted_percentage: String,
 }
 
-impl From<&ProcessMemoryInfo> for ProcessDto {
-    fn from(info: &ProcessMemoryInfo) -> Self {
+impl<'a> ProcessDto<'a> {
+    fn from_process(info: &'a ProcessMemoryInfo, icon_png_bytes: Option<&'a str>) -> Self {
         Self {
             process_id: info.process_id,
-            process_name: info.process_name.clone(),
+            process_name: &info.process_name,
             working_set64: info.working_set64,
             percentage_of_tracked: info.percentage_of_tracked,
-            executable_path: info.executable_path.clone(),
-            icon_png_bytes: info
-                .icon_png_bytes
-                .as_ref()
-                .map(|bytes| base64::engine::general_purpose::STANDARD.encode(bytes)),
+            executable_path: info.executable_path.as_deref(),
+            icon_png_bytes,
             is_responding: info.is_responding,
             start_time: info.start_time.map(format_local),
             timestamp: format_utc(info.timestamp),

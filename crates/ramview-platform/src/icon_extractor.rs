@@ -1,7 +1,8 @@
 use std::collections::HashMap;
 use std::ffi::c_void;
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
 
 use windows::Win32::Graphics::Gdi::{
     CreateCompatibleDC, DeleteDC, DeleteObject, GetDIBits, GetObjectW, BITMAP, BITMAPINFO,
@@ -13,11 +14,20 @@ use windows::Win32::UI::WindowsAndMessaging::{DestroyIcon, GetIconInfo, HICON, I
 
 use crate::native::{pcwstr, wide};
 
+/// Upper bound on cached icon entries (one per install path / process name).
+const ICON_CACHE_CAPACITY: usize = 512;
+
+struct CacheEntry {
+    icon: Option<Arc<[u8]>>,
+    last_used: u64,
+}
+
 /// Extracts and caches application icons with dual code paths (§24):
 /// 1) Win32 shell icon extraction for classic executables.
 /// 2) Package asset resolution for packaged store apps.
 pub struct IconExtractor {
-    cache: Mutex<HashMap<String, Option<Vec<u8>>>>,
+    cache: Mutex<HashMap<String, CacheEntry>>,
+    clock: AtomicU64,
 }
 
 impl Default for IconExtractor {
@@ -30,25 +40,50 @@ impl IconExtractor {
     pub fn new() -> Self {
         Self {
             cache: Mutex::new(HashMap::new()),
+            clock: AtomicU64::new(0),
         }
     }
 
-    pub fn get_icon_png(&self, executable_path: Option<&str>, process_name: &str) -> Option<Vec<u8>> {
+    /// Returns the PNG bytes behind a shared Arc, so cache hits copy no pixels.
+    pub fn get_icon_png(
+        &self,
+        executable_path: Option<&str>,
+        process_name: &str,
+    ) -> Option<Arc<[u8]>> {
         let cache_key = match executable_path {
             Some(path) if !path.is_empty() => path.to_lowercase(),
             _ => process_name.to_lowercase(),
         };
+        let tick = self.clock.fetch_add(1, Ordering::Relaxed);
 
-        if let Ok(cache) = self.cache.lock() {
-            if let Some(cached) = cache.get(&cache_key) {
-                return cached.clone();
+        if let Ok(mut cache) = self.cache.lock() {
+            if let Some(entry) = cache.get_mut(&cache_key) {
+                entry.last_used = tick;
+                return entry.icon.clone();
             }
         }
 
-        let extracted = self.extract_icon(executable_path, process_name);
+        let extracted = self
+            .extract_icon(executable_path, process_name)
+            .map(Arc::<[u8]>::from);
 
         if let Ok(mut cache) = self.cache.lock() {
-            cache.insert(cache_key, extracted.clone());
+            if cache.len() >= ICON_CACHE_CAPACITY {
+                if let Some(oldest) = cache
+                    .iter()
+                    .min_by_key(|(_, entry)| entry.last_used)
+                    .map(|(key, _)| key.clone())
+                {
+                    cache.remove(&oldest);
+                }
+            }
+            cache.insert(
+                cache_key,
+                CacheEntry {
+                    icon: extracted.clone(),
+                    last_used: tick,
+                },
+            );
         }
 
         extracted

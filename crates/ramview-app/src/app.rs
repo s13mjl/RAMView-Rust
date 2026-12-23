@@ -4,7 +4,9 @@ use std::time::Instant;
 
 use ramview_core::i18n::{tr, Language};
 use ramview_core::models::{ProcessMemoryInfo, APP_MODE_COMPACT_STRIP};
-use ramview_platform::api_server::{generate_api_token, ApiPolicy, LocalApiServer};
+use ramview_platform::api_server::{
+    generate_api_token, new_snapshot_cache, ApiPolicy, LocalApiServer, SnapshotCache,
+};
 use ramview_platform::icon_extractor::IconExtractor;
 use ramview_platform::process_monitor::ProcessMonitor;
 use ramview_platform::ram_monitor::RAMMonitor;
@@ -92,6 +94,7 @@ pub struct RamViewApp {
     pub terminator: Arc<ProcessTerminator>,
     pub api_server: Option<LocalApiServer>,
     api_policy: Arc<Mutex<ApiPolicy>>,
+    snapshot_cache: SnapshotCache,
     pub shell: Option<ShellService>,
     pub worker: Option<PollWorker>,
 
@@ -169,6 +172,7 @@ impl RamViewApp {
             terminator: Arc::new(ProcessTerminator::new()),
             api_server: None,
             api_policy: Arc::new(Mutex::new(ApiPolicy::from_settings(&loaded))),
+            snapshot_cache: new_snapshot_cache(),
             shell: None,
             worker: None,
             scale: 1.0,
@@ -493,6 +497,7 @@ impl RamViewApp {
             ram_monitor.clone(),
             process_monitor.clone(),
             terminator.clone(),
+            self.snapshot_cache.clone(),
             self.api_policy.clone(),
         ));
 
@@ -514,6 +519,7 @@ impl RamViewApp {
             process_monitor,
             self.settings.current_settings().refresh_interval_ms,
             config,
+            self.snapshot_cache.clone(),
             waker.clone(),
         ));
 
@@ -808,9 +814,10 @@ impl RamViewApp {
     }
 
     fn apply_polled(&mut self, polled: Polled) {
-        self.vm.snapshot = Some(polled.snapshot);
-        self.vm.processes = polled.processes;
-        self.vm.visual_state = polled.visual_state;
+        let shared = polled.shared;
+        self.vm.snapshot = Some(shared.snapshot.clone());
+        self.vm.processes = shared.processes.clone();
+        self.vm.visual_state = shared.visual_state;
         self.recalc_layout();
         self.update_tray_tooltip();
     }

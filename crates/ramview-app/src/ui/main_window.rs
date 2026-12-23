@@ -1121,7 +1121,7 @@ fn paint_strip(ctx: &mut PaintCtx, canvas: RECT) {
 
     let mut x = inner.left - *strip_scroll;
 
-    for process in &vm.processes {
+    for process in vm.processes.iter() {
         let name_width = surface.text_width(&process.process_name, name_font);
         let memory_width = surface.text_width(&process.formatted_memory(), memory_font);
         let item_width = scale_px(scale, 6.0)
@@ -1949,19 +1949,25 @@ fn paint_tooltip(ctx: &mut PaintCtx, canvas: RECT) {
 mod render_probe {
     use super::*;
     use ramview_core::models::AppSettings;
+    use std::sync::Arc;
 
     fn render(scale: f32, canvas_w: i32, canvas_h: i32, count: i32, name: &str) {
         let settings = AppSettings::default();
         let mut vm = MainViewModel::new(&settings);
-        vm.processes = (0..count)
-            .map(|i| {
-                let mb = 4096 - (i as i64 * (4096 / count as i64).max(1));
-                let mut process =
-                    ProcessMemoryInfo::new(i as u32, format!("process{i}"), mb * 1024 * 1024);
-                process.percentage_of_tracked = mb as f64 / 90_000.0 * 100.0;
-                process
-            })
-            .collect();
+        vm.processes = Arc::new(
+            (0..count)
+                .map(|i| {
+                    let mb = 4096 - (i as i64 * (4096 / count as i64).max(1));
+                    let mut process = ProcessMemoryInfo::new(
+                        i as u32,
+                        format!("process{i}"),
+                        mb * 1024 * 1024,
+                    );
+                    process.percentage_of_tracked = mb as f64 / 90_000.0 * 100.0;
+                    process
+                })
+                .collect(),
+        );
         vm.canvas_width = canvas_w as f64 / scale as f64;
         vm.canvas_height = canvas_h as f64 / scale as f64;
         vm.recalculate_treemap_layout(&settings);

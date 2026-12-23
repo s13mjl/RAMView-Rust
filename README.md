@@ -163,6 +163,8 @@ cargo test
 }
 ```
 
+响应携带 `ETag`（基于该次采样的时间戳）；客户端带 `If-None-Match` 再次请求且快照未更新时返回 `304 Not Modified`。快照直接复用轮询线程最近一次采样结果，不再为每个请求重新枚举进程和窗口；图标字节以共享引用传递，base64 每个快照最多编码一次。加 `?icons=0` 可跳过图标字段。
+
 ### `POST /api/kill`
 
 默认关闭：`AllowRemoteKill` 默认为 `false`，调用返回 `403`。需要时在 `%LOCALAPPDATA%\RAMView\settings.json` 中设置 `"AllowRemoteKill": true` 后重启，服务会自动生成随机令牌并写入 `"ApiToken"`；调用时必须在请求头带上 `X-RamView-Token: <ApiToken>`（该自定义头不开放给跨域网页）：

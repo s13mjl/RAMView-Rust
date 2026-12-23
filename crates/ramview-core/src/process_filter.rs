@@ -1,3 +1,5 @@
+use std::sync::Arc;
+
 use crate::models::ProcessMemoryInfo;
 
 /// System process names used by ProcessMonitor.IsSystemProcess (§13 filters).
@@ -101,7 +103,7 @@ pub fn sort_by_working_set_desc(list: &mut [ProcessMemoryInfo]) {
 /// for the visible top 50 items.
 pub fn assign_percentages_and_icons<F>(list: &mut [ProcessMemoryInfo], mut icon_for: F)
 where
-    F: FnMut(&ProcessMemoryInfo) -> Option<Vec<u8>>,
+    F: FnMut(&ProcessMemoryInfo) -> Option<Arc<[u8]>>,
 {
     let total_tracked: i64 = list.iter().map(|x| x.working_set64).sum();
     let top_icon_count = list.len().min(50);

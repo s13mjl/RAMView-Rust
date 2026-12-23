@@ -405,6 +405,39 @@ impl RamViewApp {
         }
     }
 
+    /// Moves the keyboard focus ring across the treemap boxes (wraps around).
+    pub(super) fn move_keyboard_box(&mut self, delta: i32) {
+        let count = self.vm.treemap_items.len();
+        if count == 0 {
+            self.keyboard_box = None;
+            self.invalidate();
+            return;
+        }
+        let next = match self.keyboard_box {
+            Some(index) => (index as i32 + delta).rem_euclid(count as i32) as usize,
+            None => {
+                if delta >= 0 {
+                    0
+                } else {
+                    count - 1
+                }
+            }
+        };
+        self.keyboard_box = Some(next);
+        self.invalidate();
+    }
+
+    /// Opens the detail dialog for the tile selected with the keyboard.
+    pub(super) fn open_keyboard_selection(&mut self) {
+        if let Some(index) = self.keyboard_box {
+            if let Some(rect) = self.vm.treemap_items.get(index) {
+                self.vm.selected_process = Some(rect.process.clone());
+                self.keyboard_box = None;
+                self.invalidate();
+            }
+        }
+    }
+
     pub(super) fn activate(&mut self, id: HitId) {
         match id {
             HitId::ToggleMode => {

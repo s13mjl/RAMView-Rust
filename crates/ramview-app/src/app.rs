@@ -69,6 +69,7 @@ const SINGLE_INSTANCE_MUTEX: &str = "Local\\RAMView.Rust.SingleInstance";
 const SHOW_MESSAGE_NAME: &str = "RAMView.Show";
 
 const VK_BACK: u32 = 0x08;
+const VK_TAB: u32 = 0x09;
 const VK_RETURN: u32 = 0x0D;
 const VK_SHIFT: i32 = 0x10;
 const VK_CONTROL: i32 = 0x11;
@@ -76,7 +77,9 @@ const VK_ESCAPE: u32 = 0x1B;
 const VK_END: u32 = 0x23;
 const VK_HOME: u32 = 0x24;
 const VK_LEFT: u32 = 0x25;
+const VK_UP: u32 = 0x26;
 const VK_RIGHT: u32 = 0x27;
+const VK_DOWN: u32 = 0x28;
 const VK_DELETE: u32 = 0x2E;
 const KEY_A: u32 = 0x41;
 const KEY_C: u32 = 0x43;
@@ -114,6 +117,8 @@ pub struct RamViewApp {
     pub cursor: POINT,
     pub search: SearchField,
     pub caret_phase: bool,
+    /// Index into `vm.treemap_items` selected with the keyboard (Tab / arrows).
+    pub keyboard_box: Option<usize>,
 
     pub settings_hwnd: HWND,
     pub settings_surface: Option<Surface>,
@@ -193,6 +198,7 @@ impl RamViewApp {
             cursor: POINT::default(),
             search: SearchField::default(),
             caret_phase: true,
+            keyboard_box: None,
             settings_hwnd: HWND::default(),
             settings_surface: None,
             settings_hits: Vec::new(),

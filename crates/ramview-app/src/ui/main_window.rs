@@ -32,6 +32,7 @@ pub struct PaintCtx<'a> {
     pub strip_scroll: i32,
     pub tooltip: Option<HitId>,
     pub cursor: POINT,
+    pub keyboard_focus: Option<usize>,
     pub search: &'a mut SearchField,
     pub caret_on: bool,
     pub maximized: bool,
@@ -62,6 +63,7 @@ pub fn paint(app: &mut RamViewApp, surface: &Surface) {
         strip_scroll: app.strip_scroll,
         tooltip,
         cursor: app.cursor,
+        keyboard_focus: app.keyboard_box,
         search: &mut app.search,
         caret_on: app.caret_phase,
         maximized: unsafe { IsZoomed(app.hwnd).as_bool() },
@@ -878,7 +880,7 @@ fn paint_treemap(ctx: &mut PaintCtx, canvas: RECT) {
     let saved = surface.save();
     surface.clip(canvas);
 
-    for entry in &treemap.boxes {
+    for (index, entry) in treemap.boxes.iter().enumerate() {
         let rect = RECT {
             left: canvas.left + scale_px(scale, entry.current.left),
             top: canvas.top + scale_px(scale, entry.current.top),
@@ -891,6 +893,7 @@ fn paint_treemap(ctx: &mut PaintCtx, canvas: RECT) {
 
         let id = HitId::Box(entry.key.clone());
         let hovered = hover.as_ref() == Some(&id);
+        let keyboard_focused = ctx.keyboard_focus == Some(index);
 
         let saved_box = surface.save();
         // The outline is a 1px stroke centred on the box rect, so the clip has
@@ -911,6 +914,7 @@ fn paint_treemap(ctx: &mut PaintCtx, canvas: RECT) {
             &entry.item,
             entry.opacity,
             hovered,
+            keyboard_focused,
             labels,
             vm.is_grouped,
         );
@@ -932,6 +936,7 @@ fn paint_treemap_box(
     item: &TreemapRectangle,
     opacity: f32,
     hovered: bool,
+    keyboard_focused: bool,
     labels: bool,
     grouped: bool,
 ) {
@@ -939,11 +944,27 @@ fn paint_treemap_box(
     let factor = opacity.clamp(0.0, 1.0);
     let text_alpha = (255.0 * factor).round().clamp(0.0, 255.0) as u8;
 
-    let fill_alpha = if hovered { 0x38u8 as f32 } else { 0x1F as f32 } * factor;
-    let border_alpha = if hovered { 0x80u8 as f32 } else { 0x35 as f32 } * factor;
+    let fill_alpha = if keyboard_focused {
+        0x44u8 as f32
+    } else if hovered {
+        0x38u8 as f32
+    } else {
+        0x1F as f32
+    } * factor;
+    let border_alpha = if keyboard_focused {
+        0xE0u8 as f32
+    } else if hovered {
+        0x80u8 as f32
+    } else {
+        0x35 as f32
+    } * factor;
 
     let fill = over(HUD, WHITE, fill_alpha.round() as u8);
-    let border = over(fill, WHITE, border_alpha.round() as u8);
+    let border = if keyboard_focused {
+        over(fill, ACCENT, border_alpha.round() as u8)
+    } else {
+        over(fill, WHITE, border_alpha.round() as u8)
+    };
 
     let box_width = rect.right - rect.left;
     let box_height = rect.bottom - rect.top;
@@ -2111,6 +2132,7 @@ mod render_probe {
             strip_scroll: 0,
             tooltip: None,
             cursor: POINT { x: 0, y: 0 },
+            keyboard_focus: None,
             search: &mut search,
             caret_on: true,
             maximized: false,

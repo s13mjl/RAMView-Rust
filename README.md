@@ -8,6 +8,8 @@
 
 RAM VIEW-Rust 把实时的物理内存占用画成一块块半透明玻璃方块：每个进程（或同名进程组）一块，面积按 Working Set 物理内存分配，布局使用 **Squarified Treemap**（Bruls / Huizing / van Wijk）算法，避免出现细长条。
 
+![RAM VIEW-Rust HUD 截图](assets/screenshot-hud.png)
+
 本项目是由 **s13mjl** 基于原 C# / WPF 版本 **RAMView** 进行**二次开发**的 Rust 重写版（RAM VIEW-Rust）：算法、排序、筛选、分组、防霸占、临界进程保护、托盘、全局热键、本地 HTTP API 与设置文件格式全部对齐；渲染层从 WPF/OpenGL 换成 **Win32 分层窗口 + GDI/GDI+ 抗锯齿软件绘制**，因此常驻内存大幅下降。
 
 ---
@@ -71,6 +73,12 @@ RAMView-Rust/
 
 ## 快速开始
 
+### 下载
+
+从 GitHub Releases 下载 `RAMView-vX.Y.Z-win64.zip`（内含 `RAMView.exe`、`LICENSE`、`README.md`），用同页 `SHA256SUMS.txt` 校验后解压运行，无需安装 Rust。压缩包由 `.github/workflows/release.yml` 在推送 `v*` 标签时自动构建。
+
+> Scoop / winget 清单尚未提交到对应仓库，欢迎 PR。
+
 ### 环境
 
 - Windows 10 / 11（x64）
@@ -128,6 +136,31 @@ cargo test
 - **单实例**：重复启动 exe 不会出现第二个托盘图标，而是直接唤起已运行实例的 HUD 窗口。
 - **启动提示**：全局热键被其它程序占用、或本地 API 端口绑定失败时，托盘会弹出气泡说明，不再静默失败。
 - **诊断信息**：托盘菜单「复制诊断信息」把最近 200 条窗口/托盘/剪贴板/开机自启等 Win32 调用失败记录复制到剪贴板，排查环境问题不用猜。
+- **键盘操作**：搜索框按 `Tab` 进入方块焦点；`Tab` / 方向键在方块间循环切换，`Enter` 打开详情，`Esc` 关闭详情或取消焦点。
+
+---
+
+## 常见问题
+
+**结束进程提示「受保护的系统进程」或 API 返回 403？**
+`System`、`Idle`、`csrss`、`wininit`、`services`、`lsass`、`winlogon`、`svchost`、`dwm`、`fontdrvhost`、`Memory Compression` 等核心进程被白名单拒绝，结束它们会导致系统蓝屏或注销。其它进程返回 403/失败通常是没有以管理员身份运行（权限不足）。
+
+**本地 API 的 `/api/kill` 返回 403？**
+默认关闭。编辑 `%LOCALAPPDATA%\RAMView\settings.json`，把 `AllowRemoteKill` 设为 `true` 后重启；服务会生成 `ApiToken`，调用时加请求头 `X-RamView-Token: <ApiToken>`。详见上文「本地 HTTP API」。
+
+**热键没反应 / 端口 51888 被占用？**
+热键被其它程序占用或所有回环地址都绑定失败时，启动会在托盘弹出气泡提示；可修改 `GlobalHotkey` 后重启，或用 `LocalApiEnabled=false` 关闭本地 API。重复启动 exe 不会再开第二个实例，而是直接唤起已有窗口。
+
+**设置文件在哪里？怎么恢复默认？**
+`%LOCALAPPDATA%\RAMView\settings.json`（开机自启项在注册表 `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` 的 `RAMView` 值）。退出程序后删除 `settings.json` 即恢复默认设置与窗口位置。
+
+**SmartScreen / 杀毒软件提示风险？**
+`RAMView.exe` 是未签名单文件程序，并会注册全局热键、枚举进程、允许结束进程，容易被启发式拦截。请只从本仓库 Releases 下载并核对 `SHA256SUMS.txt`，或按「构建」一节自行编译。
+
+**性能与内存占用？**
+HUD 只开浮层时通常工作集 15–30 MB；网页端轮询 `/api/snapshot` 不再重复枚举进程（复用轮询缓存，可用 `If-None-Match`/`ETag` 或 `?icons=0` 进一步减负）。
+
+更多结构说明见 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)，安全问题见 [SECURITY.md](SECURITY.md)。
 
 ---
 
@@ -240,7 +273,7 @@ curl.exe -X POST http://localhost:51888/api/kill `
 ## 与原版的差异
 
 1. **紧凑模式窗口高度 120 DIP**（原版 80 会把底部控件挤出窗口、条带几乎没有可见高度），并隐藏底部栏与 Ghost 横幅。
-2. **启动时不从磁盘加载设置**：与原版行为保持一致（原版 `LoadSettingsAsync` 从未被调用），保存功能正常。如需启动即加载，改一行即可。
+2. **启动时加载设置并保存窗口几何**：Rust 版启动时读取 `settings.json` 恢复全部设置，并在保存/退出时把窗口位置、尺寸、紧凑模式与 HUD 开关写回；原版从不调用 `LoadSettingsAsync`。
 3. **视觉细节**：圆角、圆形、线条与文字均为 GDI+ 抗锯齿；窗口外框圆角由 Region 裁剪；没有窗口投影；Tooltip 在 HUD 内部绘制；图标使用系统 Segoe MDL2 Assets 单色字形替代彩色 Emoji；告警/确认使用原生 `MessageBoxW`。
 4. **搜索框**改为原生 `EDIT` 控件（中文输入法、选择、复制粘贴均为系统行为），占位符由子类化自绘，与 HUD 字体和配色一致。
 
@@ -249,6 +282,15 @@ curl.exe -X POST http://localhost:51888/api/kill `
 ---
 
 ## 更新日志
+
+### 未发布
+
+- **修复设置不持久化**：启动时加载 `settings.json`；保存/退出时写回窗口位置、尺寸、紧凑模式与 HUD 开关；设置文件改为临时文件 + 原子替换，失败托盘气泡提示。
+- **本地 API 加固**：`Host` 白名单、`/api/kill` 默认关闭并需 `X-RamView-Token` 令牌、请求体 64 KB 上限、16 连接上限、方法校验 405、健康检查报告实际端口、kill 不返回 CORS。
+- **单实例与失败可见**：重复启动唤起已有窗口；热键被占用 / API 端口绑定失败弹托盘气泡。
+- **性能**：`/api/snapshot` 复用轮询缓存 + `ETag`/304 + `?icons=0`；图标字节改为 `Arc<[u8]>` 零拷贝，图标缓存 512 条 LRU。
+- **工程化**：新增 CI/Release 工作流；版本号由 `Cargo.toml` 经 `build.rs` 生成 VERSIONINFO；补齐 API 集成测试与标签/告警/间隔/进程树单元测试；`app.rs` 拆分并新增诊断环形日志（托盘「复制诊断信息」）。
+- **功能**：进程详情与 API 增加私有字节（PrivateUsage）；保留 120 个采样点的内存走势并在 HUD 标题卡片内绘制折线；High/Critical 阈值托盘气泡告警（滞回 3%、同等级 5 分钟冷却，设置页可开关与改阈值）；键盘 Tab/方向键/Enter 操作方块。
 
 ### 1.1.1
 
@@ -277,6 +319,7 @@ curl.exe -X POST http://localhost:51888/api/kill `
 - 进程终止前会重新校验名称与 PID，命中白名单直接拒绝。
 - 结束进程使用 `Kill(entireProcessTree: true)` 等价语义：先终止子进程再终止目标进程，并最多等待 2 秒。
 - 本地 API 仅绑定回环地址并校验 `Host` 头；`/api/kill` 默认关闭（`AllowRemoteKill=false`），开启后需 `X-RamView-Token` 令牌且不返回 CORS 头；带独立的受保护进程名单，终止失败返回 403/500 与原因。
+- 完整安全模型与漏洞报告渠道见 [SECURITY.md](SECURITY.md)。
 
 ---
 

@@ -287,12 +287,45 @@ impl RamViewApp {
                         VK_RETURN => {
                             self.search.focused = false;
                         }
+                        // Tab leaves the search box and focuses the first treemap tile.
+                        VK_TAB => {
+                            self.search.focused = false;
+                            self.move_keyboard_box(1);
+                        }
                         _ => {}
                     }
 
                     if changed {
                         self.apply_search();
                     }
+                    self.invalidate();
+                    return Some(LRESULT(0));
+                }
+
+                let key = wparam.0 as u32;
+                if self.keyboard_box.is_some() {
+                    match key {
+                        VK_ESCAPE => {
+                            self.keyboard_box = None;
+                            self.invalidate();
+                            return Some(LRESULT(0));
+                        }
+                        VK_RETURN => {
+                            self.open_keyboard_selection();
+                            return Some(LRESULT(0));
+                        }
+                        VK_TAB | VK_RIGHT | VK_DOWN => {
+                            self.move_keyboard_box(1);
+                            return Some(LRESULT(0));
+                        }
+                        VK_LEFT | VK_UP => {
+                            self.move_keyboard_box(-1);
+                            return Some(LRESULT(0));
+                        }
+                        _ => {}
+                    }
+                } else if self.vm.selected_process.is_some() && key == VK_ESCAPE {
+                    self.vm.selected_process = None;
                     self.invalidate();
                     return Some(LRESULT(0));
                 }

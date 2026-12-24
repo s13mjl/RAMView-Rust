@@ -181,12 +181,19 @@ impl RamViewApp {
             WM_SETCURSOR => {
                 let hit_code = loword(lparam.0);
                 if hit_code == HTCLIENT as u16 {
-                    let over_search = cursor_client_point(hwnd)
+                    // Use the live pointer position: WM_SETCURSOR precedes WM_MOUSEMOVE,
+                    // so the cached hover hit can still describe the previous widget.
+                    let point = cursor_client_point(hwnd);
+                    let over_search = point
                         .zip(self.search.box_rect)
                         .is_some_and(|(point, rect)| contains(&rect, point.x, point.y));
+                    let over_clickable = point
+                        .and_then(|point| hit_test(&self.hits, point.x, point.y))
+                        .as_ref()
+                        .is_some_and(is_clickable);
                     let cursor = if over_search {
                         text_field_cursor()
-                    } else if self.hover.is_some() {
+                    } else if over_clickable {
                         LoadCursorW(None, IDC_HAND).unwrap_or_default()
                     } else {
                         LoadCursorW(None, IDC_ARROW).unwrap_or_default()
@@ -625,23 +632,17 @@ impl RamViewApp {
             WM_SETCURSOR => {
                 let hit_code = loword(lparam.0);
                 if hit_code == HTCLIENT as u16 {
-                    let over_field = cursor_client_point(hwnd)
-                        .map(|point| {
-                            matches!(
-                                hit_test(&self.settings_hits, point.x, point.y),
-                                Some(HitId::SettingsInterval)
-                                    | Some(HitId::SettingsHighThreshold)
-                                    | Some(HitId::SettingsCriticalThreshold)
-                            )
-                        })
-                        .unwrap_or(false);
-                    let passive = matches!(
-                        self.settings_hover.as_ref(),
-                        Some(HitId::SettingsSponsorBackdrop) | Some(HitId::SettingsSponsorCard)
+                    let live_hit = cursor_client_point(hwnd)
+                        .and_then(|point| hit_test(&self.settings_hits, point.x, point.y));
+                    let over_field = matches!(
+                        live_hit,
+                        Some(HitId::SettingsInterval)
+                            | Some(HitId::SettingsHighThreshold)
+                            | Some(HitId::SettingsCriticalThreshold)
                     );
                     let cursor = if over_field {
                         text_field_cursor()
-                    } else if self.settings_hover.is_some() && !passive {
+                    } else if live_hit.as_ref().is_some_and(is_clickable) {
                         LoadCursorW(None, IDC_HAND).unwrap_or_default()
                     } else {
                         LoadCursorW(None, IDC_ARROW).unwrap_or_default()
@@ -712,7 +713,11 @@ impl RamViewApp {
             WM_SETCURSOR => {
                 let hit_code = loword(lparam.0);
                 if hit_code == HTCLIENT as u16 {
-                    let cursor = if self.support_hover.is_some() {
+                    let over_clickable = cursor_client_point(hwnd)
+                        .and_then(|point| hit_test(&self.support_hits, point.x, point.y))
+                        .as_ref()
+                        .is_some_and(is_clickable);
+                    let cursor = if over_clickable {
                         LoadCursorW(None, IDC_HAND).unwrap_or_default()
                     } else {
                         LoadCursorW(None, IDC_ARROW).unwrap_or_default()

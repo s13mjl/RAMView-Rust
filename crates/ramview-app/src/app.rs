@@ -43,7 +43,7 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
 use windows::Win32::UI::WindowsAndMessaging::*;
 
 use crate::alerts::{AlertEvent, AlertTracker};
-use crate::hit::{contains, hit_test, HitId, HitRegion};
+use crate::hit::{contains, hit_test, is_clickable, HitId, HitRegion};
 use crate::layout;
 use crate::native_wide;
 use crate::render::{FontCache, IconCache, Surface};

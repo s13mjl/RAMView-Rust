@@ -1533,6 +1533,12 @@ fn paint_detail_modal(ctx: &mut PaintCtx, canvas: RECT) {
         Some(card_bg),
         Some(over(card_bg, WHITE, 0x40)),
     );
+    // Clicks on the card body are swallowed; clicks on the dimmed backdrop close
+    // the dialog (HitId::Blocked). Buttons push their own hits afterwards.
+    ctx.hits.push(HitRegion {
+        rect: card,
+        id: HitId::ModalCard,
+    });
 
     let inner = RECT {
         left: card.left + s(18.0),

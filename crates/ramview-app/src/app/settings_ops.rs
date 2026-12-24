@@ -499,9 +499,11 @@ impl RamViewApp {
                     self.vm.selected_process = Some(process.clone());
                 }
             }
-            HitId::ModalClose => {
+            HitId::ModalClose | HitId::Blocked => {
+                // Close button or a click on the empty/dimmed area around the card.
                 self.vm.selected_process = None;
             }
+            HitId::ModalCard => {}
             HitId::ModalCopy => {
                 if let Some(text) = self.vm.copy_process_info_text() {
                     ramview_platform::clipboard::set_text(self.hwnd, &text);

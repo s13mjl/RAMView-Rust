@@ -20,6 +20,7 @@ pub enum HitId {
     Box(String),
     StripItem(u32),
     ModalClose,
+    ModalCard,
     ModalCopy,
     ModalOpen,
     ModalEnd,

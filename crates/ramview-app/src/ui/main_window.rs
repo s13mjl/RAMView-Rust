@@ -875,7 +875,6 @@ fn paint_treemap(ctx: &mut PaintCtx, canvas: RECT) {
         ..
     } = ctx;
     let scale = *scale;
-    let labels = vm.selected_process.is_none();
 
     let saved = surface.save();
     surface.clip(canvas);
@@ -915,7 +914,6 @@ fn paint_treemap(ctx: &mut PaintCtx, canvas: RECT) {
             entry.opacity,
             hovered,
             keyboard_focused,
-            labels,
             vm.is_grouped,
         );
         surface.restore(saved_box);
@@ -937,7 +935,6 @@ fn paint_treemap_box(
     opacity: f32,
     hovered: bool,
     keyboard_focused: bool,
-    labels: bool,
     grouped: bool,
 ) {
     let s = |dip: f32| scale_px(scale, dip);
@@ -986,12 +983,6 @@ fn paint_treemap_box(
         bottom: rect.bottom - pad_y,
     };
     if inner.right - inner.left < s(4.0) || inner.bottom - inner.top < s(6.0) {
-        return;
-    }
-
-    // With the detail dialog open the treemap is only a dimmed backdrop, so
-    // skip its per-box icons and text to keep those frames cheap.
-    if !labels {
         return;
     }
 
